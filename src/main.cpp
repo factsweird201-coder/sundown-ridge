@@ -115,7 +115,7 @@ static void Tour(float t, float prevT) {
 // Model viewer for testing (--models): poses people and animals in the main street
 // and photographs them close up with the photo-mode camera.
 static int g_modelScene = -1;
-static int g_modelFirst = 0, g_modelCount = 23;   // --models-from N: start at scene N
+static int g_modelFirst = 0, g_modelCount = 24;   // --models-from N: start at scene N
 static float g_modelT = 0;
 static Outfit g_mo[3];
 static Vec3 ModelPt(float along, float side) { Vec3 p = g_game.TownPoint(-20 + along, side); p.y = g_world.Height(p.x, p.z); return p; }
@@ -175,6 +175,7 @@ static void Models(float t, float prevT) {
     case 17: ModelLook(ModelPt(0.5f, -6.5f) + up * 1.6f, ModelPt(0.5f, 0) + up * 0.7f, 50); break;           // a horse falling
     case 18: case 19: case 20: case 21: ModelLook(ModelPt(0.0f, -7.5f) + up * 1.0f, ModelPt(0.0f, 0) + up * 0.85f, 46); break;   // animation strips
     case 22: ModelLook(ModelPt(0.5f, -10.5f) + up * 1.3f, ModelPt(0.5f, 0) + up * 0.7f, 50); break;
+    case 23: ModelLook(ModelPt(0.0f, -7.5f) + up * 1.2f, ModelPt(0.0f, 0) + up * 1.0f, 46); break;   // rifle carry / aim
     default: break;
     }
     (void)ya;
@@ -259,6 +260,14 @@ static void DrawModelScene() {
             if (i == 1) { hp.weapon = 1; hp.aiming = true; hp.yaw = yc + 0.9f; }
             if (i == 2) hp.talk = 1;
             if (i == 3) { hp.weapon = 1; hp.reload = 0.5f; }
+            g_chars.DrawHuman(r, hp, g_mo[i % 3], 0, nullptr, 5);
+        }
+        break;
+    }
+    case 23: {   // rifle: carried from behind, carried side-on, aimed side-on, aimed three-quarter
+        static const float yo[4] = {PI, PI * 0.5f, PI * 0.5f, 0.6f};
+        for (int i = 0; i < 4; i++) {
+            HumanPose hp; hp.pos = ModelPt(-3.3f + i * 2.2f, 0); hp.yaw = yc + yo[i]; hp.seed = 0.2f; hp.weapon = 2; hp.aiming = i >= 2;
             g_chars.DrawHuman(r, hp, g_mo[i % 3], 0, nullptr, 5);
         }
         break;

@@ -554,7 +554,7 @@ void Renderer::CreateTargets() {
         cloudRaw = g.CreateRenderTarget(cw, ch, DXGI_FORMAT_R16G16B16A16_FLOAT, clr);
         float one[4] = {1, 9000, 0, 0};
         aoRaw = g.CreateRenderTarget(cw, ch, DXGI_FORMAT_R16G16_FLOAT, one);
-        for (int k = 0; k < 2; k++) taaHist[k] = g.CreateRenderTarget(sceneW, sceneH, DXGI_FORMAT_R16G16B16A16_FLOAT, black);
+        for (int k = 0; k < 2; k++) taaHist[k] = g.CreateRenderTarget(g.width, g.height, DXGI_FORMAT_R16G16B16A16_FLOAT, black);
         taaValid = false;
         cloudHistory = false;
     }
@@ -841,8 +841,8 @@ void Renderer::DrawFullscreen(ID3D12PipelineState* pso, const u32* srvs, u32 n, 
     slots[0] = heightTex.srv; slots[1] = biomeTex.srv; slots[2] = shadowMap.srv; slots[3] = noiseTex.srv; slots[4] = skyLut.srv;
     for (u32 i = 0; i < n && i < 3; i++) slots[5 + i] = srvs[i];
     cl->SetGraphicsRootDescriptorTable(2, g_gfx.BindTable(slots, 8));
-    Vec4 d[4] = {};
-    for (u32 i = 0; i < ndp && i < 4; i++) d[i] = dp[i];
+    Vec4 d[5] = {};
+    for (u32 i = 0; i < ndp && i < 5; i++) d[i] = dp[i];
     UploadAlloc a = g_gfx.Upload(sizeof d, 256); memcpy(a.cpu, d, sizeof d);
     cl->SetGraphicsRootConstantBufferView(1, a.gpu);
     cl->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -864,10 +864,11 @@ void Renderer::Render() {
     frameIdx++;
     if (taaOn) {
         auto halton = [](u32 i, u32 b) { float f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i /= b; } return r; };
-        u32 k = (frameIdx & 7) + 1;
+        u32 k = (frameIdx & 15) + 1;
         Mat4 J = Mat4::Identity();
-        J.m[3][0] = (halton(k, 2) - 0.5f) * 2.0f / sceneW;
-        J.m[3][1] = (halton(k, 3) - 0.5f) * 2.0f / sceneH;
+        taaJitter = Vec2(halton(k, 2) - 0.5f, halton(k, 3) - 0.5f);
+        J.m[3][0] = taaJitter.x * 2.0f / sceneW;
+        J.m[3][1] = taaJitter.y * 2.0f / sceneH;
         cam.viewProj = cam.viewProj * J;
         cam.invViewProj = cam.viewProj.Inverse();
     }
@@ -1109,7 +1110,8 @@ void Renderer::Render() {
         Texture* rt[] = {&taaHist[cur]};
         g.SetRenderTargets(rt, 1, nullptr);
         u32 s[3] = {hdr.srv, depth.srv, taaHist[prev].srv};
-        DrawFullscreen(psoTaa, s, 3, (const Vec4*)&M, 4);
+        Vec4 dpT[5]; memcpy(dpT, &M, sizeof M); dpT[4] = Vec4(taaJitter.x, taaJitter.y, 0, 0);
+        DrawFullscreen(psoTaa, s, 3, dpT, 5);
         g.Transition(taaHist[cur], D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
         scene = &taaHist[cur];
         taaCur = prev;

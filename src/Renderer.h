@@ -199,7 +199,7 @@ private:
     int cloudCur = 0; bool cloudHistory = false; Mat4 prevViewProj;
     // temporal AA + ambient occlusion
     Texture taaHist[2], aoRaw;
-    int taaCur = 0; bool taaValid = false; u32 frameIdx = 0;
+    int taaCur = 0; bool taaValid = false; u32 frameIdx = 0; Vec2 taaJitter{0, 0};
     Mat4 taaPrevVP; Vec3 taaPrevPos;
     ID3D12PipelineState *psoTaa = 0, *psoAo = 0, *psoAoApply = 0;
     Texture cloudRaw;                   // this frame's noisy raymarch before the temporal resolve

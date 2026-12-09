@@ -901,6 +901,24 @@ static Mat4 AxisAngle(const Vec3& a, float ang) {
     m.m[2][0] = z.x; m.m[2][1] = z.y; m.m[2][2] = z.z;
     return m;
 }
+// rotation taking unit vector a onto unit vector b
+static Mat4 RotBetween(const Vec3& a, const Vec3& b) {
+    Vec3 ax = Cross(a, b); float sl = Length(ax), c = Clamp(Dot(a, b), -1.0f, 1.0f);
+    if (sl < 1e-5f) return Mat4::Identity();
+    return AxisAngle(ax / sl, atan2f(sl, c));
+}
+// two-bone IK: shoulder at S, grip target G, elbow bending toward `pole`. Returns the upper-arm and
+// forearm directions (the forearm direction carries on through the wrist to the grip).
+static void SolveArm(const Vec3& S, const Vec3& G, const Vec3& pole, float L1, float L2, Vec3& u, Vec3& f) {
+    Vec3 t = G - S; float D = Length(t);
+    Vec3 th = D > 1e-5f ? t / D : Vec3(0, -1, 0);
+    D = Clamp(D, fabsf(L1 - L2) + 1e-3f, (L1 + L2) * 0.999f);
+    float a1 = acosf(Clamp((L1 * L1 + D * D - L2 * L2) / (2 * L1 * D), -1.0f, 1.0f));
+    Vec3 b = pole - th * Dot(pole, th); float bl = Length(b);
+    b = bl > 1e-5f ? b / bl : Normalize(Cross(th, Vec3(1, 0, 0)));
+    u = th * cosf(a1) + b * sinf(a1);
+    f = Normalize(S + th * D - (S + u * L1));
+}
 
 void Characters::LoadHorse(Renderer& r) {
     HorseRig& H = horseRig;
@@ -1224,11 +1242,41 @@ void Characters::DrawHuman(Renderer& r, const HumanPose& p, const Outfit& o, flo
     lean += sinf(cyc * TAU * 2 + 0.6f) * 0.025f * moveW;                  // trunk nods with each step
     lean = Lerp(Lerp(lean, 0.45f, dA), -0.05f, dB);
     lean = Lerp(lean, -0.9f, p.swim);                                      // head up out of the water
+    // longarm: shouldered when aiming (stance bladed, left shoulder toward the target), otherwise carried
+    // across the body in both hands; slung on the back when the hands are busy (riding, sitting, swimming)
+    const bool rifleAim = p.weapon == 2 && p.aiming && p.death <= 0;
+    const bool rifleHands = p.weapon == 2 && p.death <= 0 && !p.riding && !p.sitting && p.swim < 0.3f && (p.aiming || p.talk < 0.5f);
+    const float kBlade = 0.7f;
     float twist = p.aiming ? Clamp(p.aimYaw, -1.2f, 1.2f) * 0.6f : -pelvisYaw * 1.9f;   // shoulders counter the pelvis
+    if (rifleAim) twist += kBlade;
     twist += p.hurt * p.hurtSide * 0.35f + dS * dB * 0.25f + talkN * 0.06f * p.talk;
     float breatheRate = 1.6f + run * 1.6f, breathe = sinf(tGlobal * breatheRate + sd) * (0.006f + run * 0.006f);
     Mat4 spine = Joint(hips, Vec3(0, 0.02f, 0), lean, twist, -sway * 0.7f - bank * 0.4f);
     fSpine = spine;
+    // rifle frame in the spine's space, and the two grip points the hands go to
+    Mat4 rifleL = Mat4::Identity(); Vec3 gripL[2];
+    if (rifleHands) {
+        Vec3 d, ref, origin;
+        if (rifleAim) {
+            // aim direction from the root frame, re-expressed in the (twisted, leaning) spine frame
+            float ya = Clamp(p.aimYaw, -1.2f, 1.2f), pa = p.aimPitch;
+            Vec3 dw = RotOnly(root).TransformDir(Vec3(sinf(ya) * cosf(pa), -sinf(pa), cosf(ya) * cosf(pa)));
+            d = Normalize(RotOnly(spine).Inverse().TransformDir(dw));
+            ref = Vec3(0, 1, 0);
+            origin = Vec3(0.11f, 0.6f, 0.1f) + d * 0.44f;        // butt in the right shoulder pocket
+        } else {
+            d = Normalize(Vec3(-0.55f, 0.45f, 0.7f));            // low port: muzzle up and left, across the chest
+            ref = Vec3(0.25f, 0.2f, 1.0f);
+            float bob = sinf(cyc * TAU * 2) * 0.012f * moveW;
+            origin = Vec3(0.13f, 0.215f + bob, 0.2f) + d * 0.07f;
+        }
+        Vec3 up = ref - d * Dot(ref, d); up = Normalize(up);
+        Vec3 rx = Cross(up, d);
+        rifleL = Mat4::FromBasis(rx, up, d, origin);
+        gripL[1] = rifleL.TransformPoint(Vec3(0, -0.035f, -0.07f));                      // right hand: wrist of the stock
+        gripL[0] = rifleL.TransformPoint(Vec3(0, -0.03f, rifleAim ? 0.22f : 0.24f));     // left hand: fore-end
+    }
+    const Mat4 rifleW = rifleL * spine;
     draw(H.torso, S(Vec3(1 + breathe, 1, 1 + breathe)) * B * spine, o.shirt, shirtMat);
     draw(H.belt, B * spine, Vec3(0.42f, 0.33f, 0.18f), MAT_LEATHER);
     if (o.hasCoat) {
@@ -1262,6 +1310,7 @@ void Characters::DrawHuman(Renderer& r, const HumanPose& p, const Outfit& o, flo
     glance = (glance < 0 ? -1.0f : 1.0f) * SmoothStep(0.25f, 0.75f, fabsf(glance)) * 0.55f;   // holds, then turns
     float headPitch, headYaw;
     if (p.aiming) { headPitch = p.aimPitch * 0.6f; headYaw = Clamp(p.aimYaw, -1.2f, 1.2f) * 0.4f; }
+    if (rifleAim) { headYaw -= kBlade; headPitch += 0.12f; }   // eyes down the sights
     else {
         headPitch = -lean * 0.45f + p.lookPitch * 0.5f + rel * 0.45f - sinf(cyc * TAU * 2 + 0.6f) * 0.02f * moveW;
         float lookW = Saturate(fabsf(p.look) * 4.0f);
@@ -1340,20 +1389,32 @@ void Characters::DrawHuman(Renderer& r, const HumanPose& p, const Outfit& o, flo
             sx = Lerp(Lerp(sx, -0.7f, dA), lieUp, dB); sz = Lerp(sz, s * 0.55f, dB); el = Lerp(Lerp(el, -0.5f, dA), -0.35f, dB);
         }
         Mat4 sh = Joint(spine, Vec3(s * 0.228f * bulk, 0.535f, 0), sx, 0, sz + s * 0.06f);
+        if (rifleHands) {
+            // hands on the rifle: solve the arm onto its grip point
+            Vec3 S(s * 0.228f * bulk, 0.535f, 0), u, f;
+            Vec3 pole = rifleAim ? (right ? Vec3(0.75f, -0.6f, -0.1f) : Vec3(-0.25f, -1.0f, 0.0f))
+                                 : (right ? Vec3(0.6f, -0.5f, -0.5f) : Vec3(-0.5f, -0.8f, 0.0f));
+            SolveArm(S, gripL[k], pole, 0.3f, 0.285f + 0.065f, u, f);
+            Vec3 Y = u * -1.0f, Z = f - u * Dot(f, u);
+            Z = Length(Z) > 1e-4f ? Normalize(Z) : Normalize(Cross(Y, Vec3(1, 0, 0)));
+            sh = Mat4::FromBasis(Cross(Y, Z), Y, Z, S) * spine;
+            el = -acosf(Clamp(Dot(u, f), -1.0f, 1.0f));
+            wristT = 0;
+        }
         Vec3 sleeve = o.hasCoat ? o.coat : o.shirt;
         float sleeveMat = o.hasCoat ? coatMat : shirtMat;
         draw(H.upperArm, sh, sleeve, sleeveMat);
         Mat4 elbow = Joint(sh, Vec3(0, -0.3f, 0), el);
         draw(H.forearm, elbow, sleeve * 0.97f, sleeveMat);
-        Mat4 hand = Joint(elbow, Vec3(0, -0.285f, 0), wristT, aimArm ? 0.0f : s * 0.2f);
-        bool holding = (right && gunInHand) || (p.weapon == 2 && aimArm) || p.riding;
+        Mat4 hand = Joint(elbow, Vec3(0, -0.285f, 0), wristT, (aimArm || rifleHands) ? 0.0f : s * 0.2f);
+        bool holding = (right && gunInHand) || rifleHands || p.riding;
         fSh[k] = sh; fElbow[k] = elbow; fHand[k] = hand; fHold[k] = holding || (idleStyle == 1 && idleW > 0.5f && !p.talk);
         draw(holding ? H.fist[right] : H.handOpen[right], hand, o.skin, MAT_SKIN);
         if (right && gunInHand) draw(revolver, RX(PI / 2 - rel * 0.9f) * T(Vec3(0, -0.07f, 0.02f)) * hand, Vec3(1), MAT_METAL);
-        if (right && p.weapon == 2 && p.aiming) draw(rifle, RX(PI / 2) * T(Vec3(0, -0.06f, 0.0f)) * hand, Vec3(1), MAT_DEFAULT);
     }
-    // slung rifle when not aiming
-    if (!(p.aiming && p.weapon == 2) && p.weapon == 2) draw(rifle, RZ(0.9f) * RY(PI / 2) * T(Vec3(-0.2f, 0.35f, -0.17f)) * spine, Vec3(1), MAT_DEFAULT);
+    // rifle in the hands, or slung diagonally across the back (muzzle up over the right shoulder)
+    const Mat4 slungL = Mat4::FromBasis(Vec3(0, 0, -1), Normalize(Vec3(-0.89f, 0.45f, 0)), Normalize(Vec3(0.45f, 0.89f, 0)), Vec3(-0.07f, 0.24f, -0.19f));
+    if (p.weapon == 2) draw(rifle, rifleHands ? rifleW : slungL * spine, Vec3(1), MAT_DEFAULT);
     if (!skin) return;
 
     // ---- realistic body: every bone takes its rotation from the matching procedural joint
@@ -1375,13 +1436,36 @@ void Characters::DrawHuman(Renderer& r, const HumanPose& p, const Outfit& o, flo
         if (b >= (int)nb) continue;
         int par = M.bones[b].parent;
         const Mat4& Rp = par >= 0 ? Rw[par] : rootR;
-        if (src[b]) Rw[b] = RotOnly(*src[b]);
-        else if (R.curlSide[b] >= 0) Rw[b] = AxisAngle(R.curlAxis[b], curl[R.curlSide[b]] * R.curlScale[b]) * Rp;
-        else Rw[b] = Rp;
         const Vec3& hb = M.bones[b].head;
         if (b == R.pelvis) pos[b] = fHips.TransformPoint(hb - R.thighMid + Vec3(0, dy, 0));
         else if (par >= 0) pos[b] = pos[par] + Rp.TransformDir(hb - M.bones[par].head);
         else pos[b] = root.TransformPoint(hb);
+        int armK = -1, armJ = -1;
+        for (int k = 0; k < 2 && rifleHands; k++) {
+            if (b == R.upper[k]) { armK = k; armJ = 0; }
+            else if (b == R.lower[k]) { armK = k; armJ = 1; }
+            else if (b == R.hand[k]) { armK = k; armJ = 2; }
+        }
+        if (src[b]) Rw[b] = RotOnly(*src[b]);
+        if (armK >= 0 && src[b]) {
+            // the real body's arms differ in length from the procedural ones: re-solve them onto the grips
+            static Mat4 qFore[2];
+            int k = armK;
+            if (armJ == 0) {
+                Vec3 vU = M.bones[R.lower[k]].head - hb, vF = M.bones[R.hand[k]].head - M.bones[R.lower[k]].head;
+                float L1 = Length(vU), L2 = Length(vF) + 0.07f;
+                Vec3 G = rifleW.TransformPoint(Vec3(0, k ? -0.035f : -0.03f, k ? -0.07f : (rifleAim ? 0.22f : 0.24f)));   // grip, world
+                Vec3 poleL = rifleAim ? (k ? Vec3(0.75f, -0.6f, -0.1f) : Vec3(-0.25f, -1.0f, 0.0f)) : (k ? Vec3(0.6f, -0.5f, -0.5f) : Vec3(-0.5f, -0.8f, 0.0f));
+                Vec3 u, f;
+                SolveArm(pos[b], G, RotOnly(fSpine).TransformDir(poleL), L1, L2, u, f);
+                Rw[b] = Rw[b] * RotBetween(Normalize(Rw[b].TransformDir(vU)), u);
+                Mat4 Rl = RotOnly(fElbow[k]);
+                qFore[k] = RotBetween(Normalize(Rl.TransformDir(vF)), f);
+            } else Rw[b] = Rw[b] * qFore[k];
+        }
+        else if (src[b]) {}
+        else if (R.curlSide[b] >= 0) Rw[b] = AxisAngle(R.curlAxis[b], curl[R.curlSide[b]] * R.curlScale[b]) * Rp;
+        else Rw[b] = Rp;
         pal[b] = T(hb * -1.0f) * Rw[b] * T(pos[b]);
     }
     SkinDrawOpts so;
@@ -1411,9 +1495,10 @@ void Characters::DrawHuman(Renderer& r, const HumanPose& p, const Outfit& o, flo
     if (o.hasBandana && R.neck >= 0) drawP(H.bandana, T(M.bones[R.neck].head + Vec3(0, 0.03f, 0.0f)) * pal[R.head], o.bandana, MAT_CLOTH + CLOTH_COTTON);
     Mat4 handR = T(M.bones[R.hand[1]].head) * pal[R.hand[1]];
     if (gunInHand) drawP(revolver, RX(PI / 2 - rel * 0.9f) * T(Vec3(0, -0.085f, 0.02f)) * handR, Vec3(1), MAT_METAL);
-    if (p.weapon == 2 && p.aiming) drawP(rifle, RX(PI / 2) * T(Vec3(0, -0.075f, 0.0f)) * handR, Vec3(1), MAT_DEFAULT);
-    if (!(p.aiming && p.weapon == 2) && p.weapon == 2)
-        drawP(rifle, RZ(0.9f) * RY(PI / 2) * T(Vec3(-0.2f, 0.35f, -0.17f) + Vec3(0, 0, M.hipCenter.z)) * T(M.bones[R.spine].head) * pal[R.spine], Vec3(1), MAT_DEFAULT);
+    if (p.weapon == 2) {
+        if (rifleHands) drawP(rifle, rifleW, Vec3(1), MAT_DEFAULT);
+        else drawP(rifle, Mat4::FromBasis(Vec3(0, 0, -1), Normalize(Vec3(-0.89f, 0.45f, 0)), Normalize(Vec3(0.45f, 0.89f, 0)), Vec3(-0.07f, 0.24f, -0.19f + M.hipCenter.z)) * T(M.bones[R.spine].head) * pal[R.spine], Vec3(1), MAT_DEFAULT);
+    }
 }
 
 Vec3 Characters::MuzzlePos(const HumanPose& p, const Mat4* rideFrame) const {

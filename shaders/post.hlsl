@@ -153,12 +153,21 @@ float3 Sane(float3 c) { return IsBad3(c) ? 0.0 : clamp(c, 0.0, 6.0e4); }
 float3 TmFwd(float3 c) { c = Sane(c); return c / (1.0 + max(c.r, max(c.g, c.b))); }       // reversible, tames HDR fireflies
 float3 TmInv(float3 c) { c = clamp(c, 0.0, 0.995); return c / (1.0 - max(c.r, max(c.g, c.b))); }
 
-// tA = scene HDR, tB = depth, tC = history (rgb, a = view depth); dp0..dp3 = current NDC -> previous clip (zero = no history)
+// tA = scene HDR, tB = depth, tC = history (rgb, a = view depth) at OUTPUT resolution;
+// dp0..dp3 = current NDC -> previous clip (zero = no history), dp4.xy = this frame's jitter in scene pixels.
+// When the scene is rendered below the output size this is also the upscaler: each frame's jittered
+// samples land at different sub-pixel spots, so the history rebuilds full-resolution detail.
 float4 TaaPS(FSOut i) : SV_Target
 {
     float2 size; tA.GetDimensions(size.x, size.y);
-    int2 px = int2(i.pos.xy);
-    int2 hi = int2(size) - 1;
+    float2 osize; tC.GetDimensions(osize.x, osize.y);
+    int2 hi = int2(size) - 1, ohi = int2(osize) - 1;
+    bool up = osize.x > size.x + 0.5 || osize.y > size.y + 0.5;
+    // where this output pixel sits in the jittered scene image
+    float2 ip = i.uv * size + float2(dp4.x, -dp4.y) - 0.5;
+    int2 px = up ? min(max(int2(floor(ip + 0.5)), 0), hi) : int2(i.pos.xy);
+    float2 dd = ip - float2(px);
+    float wCur = up ? exp(-2.2 * dot(dd, dd)) : 1.0;
     float3 m1 = 0, m2 = 0, curY = 0;
     float zBest = 1; int2 oBest = 0;
     [loop] for (int k = 0; k < 9; k++)
@@ -171,6 +180,8 @@ float4 TaaPS(FSOut i) : SV_Target
         float z = tB.Load(int3(q, 0)).r;
         if (z < zBest) { zBest = z; oBest = o; }
     }
+    // smooth (bilinear, jitter-corrected) estimate for pixels with no usable history
+    float3 curB = up ? ToYCoCg(TmFwd(tA.SampleLevel(sClamp, (ip + 0.5) / size, 0).rgb)) : curY;
     float zc = tB.Load(int3(px, 0)).r;
     float vzc = ViewZ(zc);
     m1 /= 9; m2 /= 9;
@@ -180,7 +191,7 @@ float4 TaaPS(FSOut i) : SV_Target
     float2 uvB = (float2(px + oBest) + 0.5) / size;
     float2 ndc = uvB * float2(2, -2) + float2(-1, 1);
     float4 pc = mul(float4(ndc, zBest, 1), M);
-    float3 res = curY;
+    float3 res = curB;
     if (pc.w > 1e-6)
     {
         float2 puv = pc.xy / pc.w * float2(0.5, -0.5) + 0.5;
@@ -193,17 +204,23 @@ float4 TaaPS(FSOut i) : SV_Target
             float4 pcC = mul(float4(ndcC, zc, 1), M);
             float2 puvC = pcC.xy / pcC.w * float2(0.5, -0.5) + 0.5;
             float expect = pcC.w * vzc;
-            float hz = tC.Load(int3(min(max(int2(puvC * size), 0), hi), 0)).a;
+            float hz = tC.Load(int3(min(max(int2(puvC * osize), 0), ohi), 0)).a;
             if (IsBad(hz)) hz = -1;
             float rel = abs(hz - expect) / max(expect, 0.3);
             float ok = saturate(1.0 - (rel - 0.03) * 10.0);
             // variance clipping toward the neighbourhood mean
-            float3 e = sd * 1.0 + 1e-4;
+            float3 e = sd * (up ? 1.25 : 1.0) + 1e-4;
             float3 v = h - m1;
             float3 a = abs(v / e);
             float ma = max(a.x, max(a.y, a.z));
             if (ma > 1) h = m1 + v / ma;
-            res = lerp(curY, h, 0.9 * ok);
+            if (up)
+            {
+                // only a scene sample that landed close to this output pixel adds new detail
+                float3 hh = lerp(curB, h, ok);
+                res = lerp(hh, curY, 0.12 * wCur * ok);
+            }
+            else res = lerp(curY, h, 0.9 * ok);
         }
     }
     return float4(Sane(TmInv(FromYCoCg(res))), vzc);
@@ -219,21 +236,29 @@ float3 WorldFromDepth(float2 uv, float z)
 // half res. tA = depth. dp0.x = frame index. Out: r = visibility, g = view depth
 float4 AoPS(FSOut i) : SV_Target
 {
-    float2 uv = i.uv;
-    float z = tA.SampleLevel(sPoint, uv, 0).r;
+    // read exact full-res texels: a half-res pixel centre sits on the boundary between two of them, and
+    // point-sampling there rounds differently row to row on some GPUs, which broke the reconstructed
+    // normal and striped flat ground with false occlusion
+    float2 fs; tA.GetDimensions(fs.x, fs.y);
+    int2 hi = int2(fs) - 1;
+    int2 pc = min(int2(i.pos.xy) * 2, hi);
+    float2 t = 1.0 / fs;
+    float2 uv = (float2(pc) + 0.5) * t;
+    float z = tA.Load(int3(pc, 0)).r;
     if (z >= 0.99999) return float4(1, kZFar, 0, 0);
     float vz = ViewZ(z);
     if (vz > 160.0) return float4(1, vz, 0, 0);
-    float2 fs; tA.GetDimensions(fs.x, fs.y);
-    float2 t = 1.0 / fs;
     float3 P = WorldFromDepth(uv, z);
-    float3 Pr = WorldFromDepth(uv + float2(t.x, 0), tA.SampleLevel(sPoint, uv + float2(t.x, 0), 0).r);
-    float3 Pl = WorldFromDepth(uv - float2(t.x, 0), tA.SampleLevel(sPoint, uv - float2(t.x, 0), 0).r);
-    float3 Pd = WorldFromDepth(uv + float2(0, t.y), tA.SampleLevel(sPoint, uv + float2(0, t.y), 0).r);
-    float3 Pu = WorldFromDepth(uv - float2(0, t.y), tA.SampleLevel(sPoint, uv - float2(0, t.y), 0).r);
+    int2 qr = min(pc + int2(1, 0), hi), ql = max(pc - int2(1, 0), 0), qd = min(pc + int2(0, 1), hi), qu = max(pc - int2(0, 1), 0);
+    float3 Pr = WorldFromDepth((float2(qr) + 0.5) * t, tA.Load(int3(qr, 0)).r);
+    float3 Pl = WorldFromDepth((float2(ql) + 0.5) * t, tA.Load(int3(ql, 0)).r);
+    float3 Pd = WorldFromDepth((float2(qd) + 0.5) * t, tA.Load(int3(qd, 0)).r);
+    float3 Pu = WorldFromDepth((float2(qu) + 0.5) * t, tA.Load(int3(qu, 0)).r);
     float3 dx = dot(Pr - P, Pr - P) < dot(P - Pl, P - Pl) ? Pr - P : P - Pl;
     float3 dy = dot(Pd - P, Pd - P) < dot(P - Pu, P - Pu) ? Pd - P : P - Pu;
-    float3 N = normalize(cross(dy, dx));
+    float3 cn = cross(dy, dx);
+    if (dot(cn, cn) < 1e-12) return float4(1, vz, 0, 0);
+    float3 N = normalize(cn);
     float3 toCam = camPos.xyz - P;
     if (dot(N, toCam) < 0) N = -N;
     float3 T = normalize(abs(N.y) < 0.95 ? cross(float3(0, 1, 0), N) : cross(float3(1, 0, 0), N));
@@ -253,7 +278,7 @@ float4 AoPS(FSOut i) : SV_Target
         if (c.w <= 0) continue;
         float2 suv = c.xy / c.w * float2(0.5, -0.5) + 0.5;
         if (any(suv < 0) || any(suv > 1)) continue;
-        float svz = ViewZ(tA.SampleLevel(sPoint, suv, 0).r);
+        float svz = ViewZ(tA.Load(int3(min(int2(suv * fs), hi), 0)).r);
         float dz = c.w - svz;
         if (dz > 0.03) occ += saturate(R * 1.5 / max(vz - svz, 1e-3));   // range check fades distant occluders
     }

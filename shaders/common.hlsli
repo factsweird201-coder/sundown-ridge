@@ -34,6 +34,7 @@ cbuffer Draw : register(b1)
     float4 dp1;
     float4 dp2;
     float4 dp3;
+    float4 dp4;
 };
 
 Texture2D<float>  tHeight : register(t1);   // terrain height (m)

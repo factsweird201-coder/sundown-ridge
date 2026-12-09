@@ -619,7 +619,11 @@ float4 MeshPS(VOut i, bool front : SV_IsFrontFace) : SV_Target
             s.albedo = albedo * 0.05;
             s.rough = 0.06 + 0.15 * grime; s.f0 = 0.05;
             float lit = Luma(albedo) > 0.15 ? 1.0 : 0.0;
-            extra = albedo * lit * (0.04 + sunColor.w * 2.6);
+            // lamplit interior: warm, uneven (furniture and curtains break it up) and soft at the edges of the
+            // pane, instead of a flat sheet that clipped to white once the eye adapted to the dark
+            float inner = 0.45 + 0.55 * NoiseP(uv * 0.55 + 7.3);
+            float3 warm = albedo * lerp(float3(1, 1, 1), float3(1.0, 0.78, 0.5), 0.6);
+            extra = warm * lit * (0.04 + sunColor.w * 1.25 * inner);
             nightLit = 0;
         }
         s.N = BumpN(s.N, P, h);
