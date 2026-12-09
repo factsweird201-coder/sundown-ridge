@@ -175,17 +175,27 @@ void Game::DrawPlayHud() {
     }
     // crosshair
     float cx = u.w / 2, cy = u.h / 2;
-    if (pl.aimBlend > 0.05f) {
-        u32 c = aimOnTarget ? Blood(0.95f * pl.aimBlend) : RGBA(1, 1, 1, 0.85f * pl.aimBlend);
-        u.Circle(cx, cy, u.S(3.2f), RGBA(0, 0, 0, 0.5f * pl.aimBlend));
-        u.Circle(cx, cy, u.S(2.2f), c);
-    } else u.Circle(cx, cy, u.S(1.6f), RGBA(1, 1, 1, 0.35f));
+    // reticle: a small white dot with a soft dark rim, a touch larger when the gun is up and red over a target
+    {
+        float k = pl.aimBlend;
+        float r = std::max(u.S(Lerp(2.3f, 3.1f, k)), 1.8f);
+        float al = Lerp(0.7f, 0.95f, k);
+        u32 dot = (aimOnTarget && k > 0.5f) ? RGBA(0.86f, 0.10f, 0.07f, al) : RGBA(1, 1, 1, al);
+        u.Circle(cx, cy, r + std::max(u.S(1.3f), 1.0f), RGBA(0, 0, 0, 0.45f * al));
+        u.Circle(cx, cy, r, dot);
+    }
     if (aimLock && pl.aimBlend > 0.5f) u.Text("Aim locked  -  tap Q to lower", cx, cy + u.S(60), u.S(18), Parch(0.5f), ALIGN_CENTER);
+    // hits: a small white X around the dot; kills: the X turns red and opens up
     if (hitMarker > 0) {
-        float s = u.S(9), g = u.S(5), al = hitMarker * 4;
-        u32 c = killMarker > 0 ? Blood(al) : RGBA(1, 1, 1, al);
-        u.Line(cx - g - s, cy - g - s, cx - g, cy - g, u.S(2), c); u.Line(cx + g + s, cy - g - s, cx + g, cy - g, u.S(2), c);
-        u.Line(cx - g - s, cy + g + s, cx - g, cy + g, u.S(2), c); u.Line(cx + g + s, cy + g + s, cx + g, cy + g, u.S(2), c);
+        bool kill = killMarker > 0;
+        float t = Saturate(hitMarker * 4), g = u.S(kill ? 7.0f + (1 - t) * 4 : 6.0f), s = u.S(kill ? 8.0f : 6.0f);
+        u32 c = kill ? RGBA(0.86f, 0.10f, 0.07f, t) : RGBA(1, 1, 1, t * 0.9f);
+        u32 sh = RGBA(0, 0, 0, t * 0.4f);
+        for (int pass = 0; pass < 2; pass++) {
+            float w = u.S(pass ? 2.0f : 3.4f); u32 col = pass ? c : sh;
+            u.Line(cx - g - s, cy - g - s, cx - g, cy - g, w, col); u.Line(cx + g + s, cy - g - s, cx + g, cy - g, w, col);
+            u.Line(cx - g - s, cy + g + s, cx - g, cy + g, w, col); u.Line(cx + g + s, cy + g + s, cx + g, cy + g, w, col);
+        }
     }
     // NPC speech
     for (auto& n : npcs) {

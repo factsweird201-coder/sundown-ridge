@@ -650,8 +650,33 @@ void Game::UpdateCamera(float realDt) {
     if (look && g_platform.mouseCaptured) { dx = in.mouseDX * sens; dy = in.mouseDY * sens; }
     if (look && Length(in.padR) > 0.15f) { dx += in.padR.x * 2.6f * realDt * (pl.aiming ? 0.5f : 1.0f); dy -= in.padR.y * 1.8f * realDt * (pl.aiming ? 0.5f : 1.0f); }
     if (opts.invertY) dy = -dy;
+    // light aim assist: when the gun is up and the reticle is within a few degrees of a target, the
+    // look slows a little and drifts gently onto them. It never snaps or locks.
+    float assistW = 0, aYaw = 0, aPitch = 0;
+    if (look && pl.aiming && pl.aimBlend > 0.5f) {
+        const float cone = 0.07f;   // ~4 degrees
+        float best = cone, cp = cosf(camPitch);
+        auto consider = [&](const Vec3& t) {
+            Vec3 d = t - cam.pos; float L = Length(d);
+            if (L < 2.0f || L > 130.0f) return;
+            d = d / L;
+            float ey = WrapAngle(atan2f(d.x, d.z) - camYaw), ep = -asinf(Clamp(d.y, -1.0f, 1.0f)) - camPitch;
+            float a = sqrtf(ey * ey * cp * cp + ep * ep);
+            if (a < best && g_world.LineOfSight(cam.pos, t)) { best = a; aYaw = ey; aPitch = ep; assistW = 1 - a / cone; }
+        };
+        for (auto& n : npcs)
+            if (n.state != NS_DEAD && (n.role == ROLE_OUTLAW || n.role == ROLE_LEADER)) consider(n.pose.pos + Vec3(0, n.pose.sitting ? 0.85f : 1.3f, 0));
+        for (auto& a : animals)
+            if (a.state != AS_DEAD && !a.hits.empty()) consider(a.hits[0].c);
+    }
+    float friction = 1 - 0.3f * assistW;
+    dx *= friction; dy *= friction;
     camYaw = WrapAngle(camYaw + dx);
     camPitch = Clamp(camPitch + dy, -1.15f, 1.2f);
+    if (assistW > 0) {
+        float k = Saturate(realDt * 2.5f) * assistW * 0.7f;
+        camYaw = WrapAngle(camYaw + aYaw * k); camPitch = Clamp(camPitch + aPitch * k, -1.15f, 1.2f);
+    }
     if (fabsf(dx) + fabsf(dy) > 1e-4f) camIdle = 0; else camIdle += realDt;
     if (pl.mounted && horse.speed > 2 && camIdle > 1.6f && !pl.aiming) {
         camYaw += WrapAngle(horse.a.pose.yaw - camYaw) * Saturate(realDt * 1.4f);

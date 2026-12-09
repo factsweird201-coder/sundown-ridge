@@ -126,9 +126,18 @@ Module.preRun.push(function () { SRP.restore(); });
   let want = false;
   const locked = () => document.pointerLockElement === c;
   const hint = () => { const h = document.getElementById('hint'); if (h) h.style.display = want && !locked() ? 'block' : 'none'; };
+  // if the browser refuses pointer lock (embedded frames, some kiosks), clicks must still reach the game
+  Module.lockFailed = 0;
+  const failed = () => { Module.lockFailed = 1; };
+  document.addEventListener('pointerlockerror', failed);
   function grab() {
     if (!want || locked()) return;
-    try { const p = c.requestPointerLock({ unadjustedMovement: true }); if (p && p.catch) p.catch(() => { try { c.requestPointerLock(); } catch (e) {} }); } catch (e) {}
+    try {
+      const p = c.requestPointerLock({ unadjustedMovement: true });
+      if (p && p.catch) p.catch(() => {
+        try { const q = c.requestPointerLock(); if (q && q.catch) q.catch(failed); } catch (e) { failed(); }
+      });
+    } catch (e) { failed(); }
   }
   Module.setWantLock = function (w) {
     want = !!w;

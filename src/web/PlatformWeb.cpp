@@ -64,6 +64,10 @@ static EM_BOOL OnMouse(int type, const EmscriptenMouseEvent* e, void*) {
         if (x != in.mouseX || y != in.mouseY) { in.mouseMovedThisFrame = true; in.usingPad = false; }
         in.mouseX = x; in.mouseY = y;
     }
+    // the click that grabs the pointer only captures the mouse: it must not reach the game as a shot
+    static bool swallow[3] = {false, false, false};
+    if (type == EMSCRIPTEN_EVENT_MOUSEDOWN && p.mouseCaptured && !pl.isActive && !EM_ASM_INT({ return Module.lockFailed | 0; })) { swallow[b] = true; return EM_TRUE; }
+    if (type == EMSCRIPTEN_EVENT_MOUSEUP && swallow[b]) { swallow[b] = false; return EM_TRUE; }
     switch (type) {
     case EMSCRIPTEN_EVENT_MOUSEDOWN: if (!in.mouse[b]) s_mouseFresh[b] = true; in.mouse[b] = true; s_mouseRelease[b] = false; in.usingPad = false; break;
     case EMSCRIPTEN_EVENT_MOUSEUP: if (s_mouseFresh[b]) s_mouseRelease[b] = true; else in.mouse[b] = false; break;
