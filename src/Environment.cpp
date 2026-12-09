@@ -103,7 +103,7 @@ void Environment::Recompute() {
     float lum = 0.2126f * (sunColor.x * 0.35f + skyAmbient.x) + 0.7152f * (sunColor.y * 0.35f + skyAmbient.y) +
                 0.0722f * (sunColor.z * 0.35f + skyAmbient.z);
     float target = 0.42f / std::max(lum, 0.0001f);
-    exposure = Clamp(powf(target, 0.82f), 0.25f, Lerp(28.0f, 4.2f, Saturate(night)));
+    exposure = Clamp(powf(target, 0.82f), 0.25f, Lerp(28.0f, 3.1f, Saturate(night)));   // nights stay dark so lamplight carries the scene
 }
 
 void Environment::Update(float dt, float timeScale, bool weatherChanges) {

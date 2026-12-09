@@ -34,7 +34,10 @@ VOut GrassVS(VIn v, uint inst : SV_InstanceID)
     if (dp1.w > 0.5) grow *= saturate((bio.b - 0.25) * 3.0) * step(0.86, Hash12(base * 3.17));   // flowers: meadows only, sparse
     float keep = step(Hash12(base * 1.37), dp1.z * grow * 1.15);
     float fade = saturate((dp1.y - dist) / (dp1.y - dp1.x));
-    float scale = keep * fade * (0.6 + 0.8 * rnd.y) * (0.5 + grow * 0.7) * (dp1.w > 0.5 ? 1.0 : (0.75 + bio.b * 0.6));
+    // blades right at the camera become huge flat slabs: shrink them away inside ~2.5 m
+    float camD = length(float3(xz.x, h + 0.4, xz.y) - camPos.xyz);
+    float nearFade = saturate((camD - 1.0) / 1.8);
+    float scale = keep * fade * nearFade * (0.6 + 0.8 * rnd.y) * (0.5 + grow * 0.7) * (dp1.w > 0.5 ? 1.0 : (0.75 + bio.b * 0.6));
 
     float ang = rnd.x * 6.2831;
     float cs = cos(ang), sn = sin(ang);
@@ -78,7 +81,11 @@ VOut GrassVS(VIn v, uint inst : SV_InstanceID)
     float3 col = lerp(dry, lush, saturate(bio.b * 1.3));
     col *= 0.8 + 0.4 * rnd.x;
     float tip = v.col.a;
-    col = lerp(col * 0.45, col * 1.15, tip);
+    // each blade varies a little in hue; some tips are bleached dry
+    float bh = Hash12(base * 5.3 + v.col.r * 7.0);
+    col *= lerp(float3(0.92, 1.0, 0.9), float3(1.08, 0.98, 0.86), bh);
+    col = lerp(col, float3(0.62, 0.52, 0.30), tip * tip * saturate(bh * 1.6 - 0.6) * (1 - bio.b * 0.7));
+    col = lerp(col * 0.38, col * 1.12, tip);
     col *= 1.0 + gust * 0.16 * tip;       // gust waves read as light rolling across the field
     if (dp1.w > 0.5)
     {

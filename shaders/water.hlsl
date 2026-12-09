@@ -74,8 +74,14 @@ float4 WaterPS(VOut i) : SV_Target
     if (dp0.x > 0.5)
     {
         float2 suv = i.pos.xy * screen.zw;
-        suv += N.xz * 0.05 * saturate(1 - dist / 900.0);
-        refl = tA.SampleLevel(sClamp, suv, 0).rgb;
+        // distortion shrinks with distance (it is a world-space slope seen through perspective), so far
+        // water reflects as a calm mirror instead of breaking into horizontal scanlines
+        float2 off = float2(N.x, -abs(N.z) * 1.6) * 0.045 / (1.0 + dist / 35.0);
+        suv += off;
+        // two taps along the vertical smear soften the reflection like real wind-stirred water
+        float3 r1 = tA.SampleLevel(sClamp, suv, 0).rgb;
+        float3 r2 = tA.SampleLevel(sClamp, suv + float2(0, 0.004 + 0.01 * amp / (1.0 + dist / 120.0)), 0).rgb;
+        refl = lerp(r1, r2, 0.4);
     }
     else refl = SkyColor(R);
 

@@ -79,6 +79,7 @@ public:
 
 private:
     void GenerateHeight(Rng& rng);
+    void Erode(const std::vector<float>& mask);
     void CarveRiverAndRoads(Rng& rng);
     void ComputeBiomes();
     void PlaceTown(Rng& rng);

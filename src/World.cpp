@@ -51,6 +51,7 @@ void World::GenerateHeight(Rng& rng) {
     (void)p; (void)rng;
 
     const float half = kWorldSize * 0.5f, texel = kWorldSize / kHeightRes;
+    std::vector<float> erodeMask((size_t)kHeightRes * kHeightRes, 0.0f);
     ParallelRows(kHeightRes, [&](int zi) {
         for (int xi = 0; xi < kHeightRes; xi++) {
             float x = -half + (xi + 0.5f) * texel, z = -half + (zi + 0.5f) * texel;
@@ -78,6 +79,7 @@ void World::GenerateHeight(Rng& rng) {
             float edge = std::max(fabsf(x), fabsf(z));
             float mE = SmoothStep(1650, 2500, edge + Fbm2(x / 500, z / 500, 3, s + 61) * 250);
             if (mE > 0) h += mE * (powf(Ridged2(x / 650, z / 650, 6, s + 63), 1.5f) * 650 + 250);
+            erodeMask[(size_t)zi * kHeightRes + xi] = std::max(mN, std::max(mE, mW * 0.6f));
 
             // lake basin with a ragged shoreline
             Vec2 q(x, z);
@@ -106,6 +108,87 @@ void World::GenerateHeight(Rng& rng) {
             height[(size_t)zi * kHeightRes + xi] = h;
         }
     });
+    Erode(erodeMask);
+}
+
+// Hydraulic erosion by simulated rain droplets (after S. Lague's droplet model): each droplet runs
+// downhill, picks up sediment where it speeds up and drops it where it slows, carving dendritic
+// gullies and scree fans into the ranges. Heights are handled in texel units so slopes are O(1).
+void World::Erode(const std::vector<float>& mask) {
+    const int N = kHeightRes;
+    const float texel = kWorldSize / kHeightRes, inv = 1.0f / texel;
+    std::vector<float>& H = height;
+    for (float& h : H) h *= inv;
+    // erosion brush: radius 2 disc
+    struct BW { int dx, dz; float w; };
+    std::vector<BW> brush; float wsum = 0;
+    const int R = 2;
+    for (int dz = -R; dz <= R; dz++)
+        for (int dx = -R; dx <= R; dx++) {
+            float d = sqrtf((float)(dx * dx + dz * dz));
+            if (d <= R) { float w = 1 - d / (R + 0.5f); brush.push_back({dx, dz, w}); wsum += w; }
+        }
+    for (auto& b : brush) b.w /= wsum;
+    auto grad = [&](float x, float z, float& gx, float& gz) {
+        int ix = (int)x, iz = (int)z; float fx = x - ix, fz = z - iz;
+        size_t i = (size_t)iz * N + ix;
+        float h00 = H[i], h10 = H[i + 1], h01 = H[i + N], h11 = H[i + N + 1];
+        gx = (h10 - h00) * (1 - fz) + (h11 - h01) * fz;
+        gz = (h01 - h00) * (1 - fx) + (h11 - h10) * fx;
+        return h00 * (1 - fx) * (1 - fz) + h10 * fx * (1 - fz) + h01 * (1 - fx) * fz + h11 * fx * fz;
+    };
+    const float inertia = 0.06f, capacity = 5.0f, minSlope = 0.02f, depositK = 0.25f, erodeK = 0.35f, evap = 0.025f, gravity = 4.0f;
+    const int life = 48;
+    u32 st = 0x9E3779B9u ^ seed;
+    auto rnd = [&]() { st ^= st << 13; st ^= st >> 17; st ^= st << 5; return (st & 0xFFFFFF) / 16777216.0f; };
+    const int drops = N * N / 7;
+    double t0 = GetTickCount();
+    int done = 0;
+    for (int d = 0; d < drops; d++) {
+        float x = 3 + rnd() * (N - 7), z = 3 + rnd() * (N - 7);
+        float m = mask[(size_t)z * N + (size_t)x];
+        if (m < 0.08f || rnd() > m) continue;   // rain where the ranges are
+        done++;
+        float dx = 0, dz = 0, speed = 1, water = 1, sed = 0;
+        for (int step = 0; step < life; step++) {
+            int ix = (int)x, iz = (int)z;
+            float fx = x - ix, fz = z - iz;
+            float gx, gz; float h = grad(x, z, gx, gz);
+            dx = dx * inertia - gx * (1 - inertia);
+            dz = dz * inertia - gz * (1 - inertia);
+            float l = sqrtf(dx * dx + dz * dz);
+            if (l < 1e-6f) break;
+            dx /= l; dz /= l;
+            float nx = x + dx, nz = z + dz;
+            if (nx < 3 || nz < 3 || nx >= N - 4 || nz >= N - 4) break;
+            float ngx, ngz; float nh = grad(nx, nz, ngx, ngz);
+            float dh = nh - h;
+            float cap = std::max(-dh, minSlope) * speed * water * capacity;
+            size_t i = (size_t)iz * N + ix;
+            if (sed > cap || dh > 0) {
+                // deposit (fill the pit when going uphill)
+                float amt = dh > 0 ? std::min(dh, sed) : (sed - cap) * depositK;
+                sed -= amt;
+                H[i] += amt * (1 - fx) * (1 - fz); H[i + 1] += amt * fx * (1 - fz);
+                H[i + N] += amt * (1 - fx) * fz; H[i + N + 1] += amt * fx * fz;
+            } else {
+                float amt = std::min((cap - sed) * erodeK, -dh) * m;
+                for (const auto& b : brush) {
+                    int bx = ix + b.dx, bz = iz + b.dz;
+                    if (bx < 0 || bz < 0 || bx >= N || bz >= N) continue;
+                    float& hh = H[(size_t)bz * N + bx];
+                    float e = std::min(amt * b.w, hh);
+                    hh -= e; sed += e;
+                }
+            }
+            speed = sqrtf(std::max(0.0f, speed * speed - dh * gravity));
+            speed = std::min(speed, 6.0f);
+            water *= 1 - evap;
+            x = nx; z = nz;
+        }
+    }
+    for (float& h : H) h *= texel;
+    LOG("Erosion: %d droplets in %.0f ms", done, GetTickCount() - t0);
 }
 
 float World::RoadDistance(float x, float z) const {

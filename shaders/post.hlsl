@@ -103,14 +103,25 @@ float4 CompositePS(FSOut i) : SV_Target
     c = lerp(c, Luma(c) * float3(0.62, 0.86, 1.28), nightV * 0.75);
     // white balance / warmth
     c *= float3(1.0 + dp1.z * 0.06, 1.0, 1.0 - dp1.z * 0.08);
-    c = ACES(c);
-    // contrast + saturation around mid grey
+    // hue-preserving filmic: per-channel ACES skews bright oranges to yellow and washes skies out,
+    // so blend it with a luminance-scaled version that keeps the chroma of sunsets and red rock
+    float lin = max(Luma(c), 1e-5);
+    float3 perCh = ACES(c);
+    float3 byLum = c * (ACES(lin.xxx).x / lin);
+    float hiMix = saturate(ACES(lin.xxx).x * 1.3 - 0.15);       // highlights still roll off to white
+    c = lerp(byLum, perCh, 0.35 + 0.65 * hiMix * hiMix);
+    c = saturate(c);
     c = pow(max(c, 0), 1.0 / 2.2);
-    c = (c - 0.5) * dp1.y + 0.5;
+    // filmic S-curve around mid grey: deeper shadows, gently compressed highlights
+    float3 sc = c * c * (3.0 - 2.0 * c);
+    c = lerp(c, sc, saturate((dp1.y - 1.0) * 2.5));
+    c = (c - 0.5) * (1.0 + (dp1.y - 1.0) * 0.4) + 0.5;
     float l = Luma(c);
-    c = lerp(l.xxx, c, dp1.x);
+    // vibrance: boosts muted colours more than already-saturated ones
+    float chroma = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
+    c = lerp(l.xxx, c, dp1.x * (1.0 + 0.35 * (1.0 - saturate(chroma * 2.5))));
     // split tone: cool shadows, warm highlights (cinematic western look)
-    c += lerp(float3(-0.012, 0.0, 0.018), float3(0.025, 0.010, -0.02), saturate(l * 1.4)) * 0.8;
+    c += lerp(float3(-0.010, 0.004, 0.012), float3(0.030, 0.012, -0.024), smoothstep(0.15, 0.8, l)) * 0.9;
     // steady hand: warm sepia, high contrast, vignette
     float sh = dp2.y;
     float3 sep = float3(l * 1.08, l * 0.92, l * 0.68);

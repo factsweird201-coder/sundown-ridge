@@ -43,6 +43,8 @@ static void Tour(float t, float prevT) {
         G.horse.a.pose.yaw = yaw; G.pl.mounted = mounted; G.horse.speed = 0;
         G.camYaw = yaw; G.camSmoothTarget = G.PlayerHead();
     };
+    // fixed fair weather so tours are comparable run to run
+    G.env.cloudCover = G.env.cloudTarget = 0.3f; G.env.rain = G.env.rainTarget = 0;
     if (at(3)) G.NewGame();
     if (at(8)) shot("town on foot");
     if (at(9)) { in.key['E'] = true; }
@@ -101,6 +103,8 @@ static void Models(float t, float prevT) {
     Game& G = g_game;
     auto at = [&](float x) { return prevT < x && t >= x; };
     g_modelT = t;
+    // fixed fair weather so tours are comparable run to run
+    G.env.cloudCover = G.env.cloudTarget = 0.3f; G.env.rain = G.env.rainTarget = 0;
     if (at(3)) G.NewGame();
     if (at(4)) {
         G.npcs.clear(); G.animals.clear();
@@ -255,6 +259,26 @@ static bool RunFrame() {
 #endif
 
     if (tour) {
+#ifdef __EMSCRIPTEN__
+        // ?tour&fast: when the browser can only present a frame or two a second (display asleep,
+        // background window), simulate several fixed steps per rendered frame so a tour still
+        // finishes in minutes; the last step before each shot runs alone so the image is settled
+        static int fast = EM_ASM_INT({ return location.search.indexOf('fast') >= 0 ? 1 : 0; });
+        if (fast) {
+            static const float shots[] = {2, 8, 16, 22, 25.5f, 28.2f, 33, 37, 42.5f, 50, 52.5f};
+            int steps = 5;
+            for (float st : shots) if (autoT < st && autoT + 0.6f >= st) steps = 1;
+            for (int k = 0; k < steps - 1; k++) {
+                float prev = autoT; autoT += 1.0f / 30;
+                Tour(autoT, prev);
+                g_game.Update(1.0f / 30);
+                auto& in = g_platform.in;
+                memcpy(in.keyPrev, in.key, sizeof in.key); memcpy(in.mousePrev, in.mouse, sizeof in.mouse);
+                in.key['E'] = in.key['W'] = in.key[VK_SHIFT] = in.key['M'] = in.key[VK_ESCAPE] = false; in.mouse[0] = in.mouse[1] = false;
+            }
+            dt = 1.0f / 30;
+        }
+#endif
         float prev = autoT;
         autoT += std::min(dt, 0.05f);
         if (prev < 2 && autoT >= 2) g_renderer.RequestScreenshot();   // title screen
@@ -313,6 +337,9 @@ int main() {
     LogInit("SundownRidge.log");
     LOG("Sundown Ridge starting (web)");
     bool maximize = false;
+    // ?tour runs the scripted screenshot tour (shots are POSTed to tools/web/devserver.py)
+    s_tour = EM_ASM_INT({ return location.search.indexOf('tour') >= 0 ? 1 : 0; }) != 0;
+    if (s_tour) EM_ASM({ fetch('tourstart', { method: 'POST' }).catch(() => {}); });
 #else
 int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     LogInit("SundownRidge.log");

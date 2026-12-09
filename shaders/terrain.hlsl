@@ -52,6 +52,26 @@ float3 DetailNormal(float2 xz, float3 N, float dist, float rockiness)
     return normalize(N - (T * g.x + B * g.y) * 2.2 * saturate(1.2 - dist / 2500.0));
 }
 
+// Curvature of the height field (m): > 0 in gullies and hollows, < 0 on ridges and spurs.
+float TerrainCurv(float2 xz, float y, float r)
+{
+    float h = TerrainHeight(xz + float2(r, 0)) + TerrainHeight(xz - float2(r, 0)) + TerrainHeight(xz + float2(0, r)) + TerrainHeight(xz - float2(0, r));
+    return h * 0.25 - y;
+}
+
+static float gCurv = 0;   // set by TerrainPS before TerrainAlbedo
+
+// snow holds on ledges and fills couloirs (concave gullies) on steep faces; bare rock on spurs
+float SnowCover(float3 P, float slope, float n1)
+{
+    float snowLine = 520.0 + n1 * 90.0;
+    float above = saturate((P.y - snowLine) / 70.0);
+    float hold = saturate((0.48 - slope) * 4.0 + (P.y - snowLine) / 600.0);
+    float couloir = saturate(gCurv * 0.22 - 0.15) * saturate((P.y - snowLine + 60.0) / 120.0);
+    float spur = saturate(-gCurv * 0.25);
+    return saturate(above * hold + couloir) * (1.0 - spur * 0.8);
+}
+
 float3 TerrainAlbedo(float3 P, float3 N, float4 bio, float dist, out float rockW, out float spec)
 {
     float slope = 1 - N.y;
@@ -61,8 +81,13 @@ float3 TerrainAlbedo(float3 P, float3 N, float4 bio, float dist, out float rockW
 
     // --- base ground colours
     float3 prairie = lerp(float3(0.42, 0.36, 0.17), float3(0.30, 0.34, 0.13), n1);           // golden dry grass
-    float3 lush = lerp(float3(0.17, 0.27, 0.08), float3(0.26, 0.33, 0.11), n2);              // green meadow
+    float3 lush = lerp(float3(0.15, 0.21, 0.08), float3(0.22, 0.27, 0.11), n2);              // green meadow
     float3 grass = lerp(prairie, lush, saturate(meadow * 1.2));
+    // macro variation: sun-cured gold drifts and darker damp swales across the meadows, so open
+    // slopes read as natural grassland instead of a flat lawn
+    float macro = FbmTexP(P.xz / 260.0 + 3.7), macro2 = FbmTexP(P.xz / 75.0 + 9.1);
+    grass = lerp(grass, prairie * float3(1.12, 1.0, 0.82), saturate(macro * 1.8 - 0.75) * 0.7);
+    grass *= 0.82 + 0.3 * macro2;
     float3 floorF = lerp(float3(0.13, 0.12, 0.07), float3(0.20, 0.16, 0.09), n2);            // needles / forest floor
     grass = lerp(grass, floorF, saturate(forest * 1.3 - 0.2));
     float3 sand = lerp(float3(0.62, 0.42, 0.27), float3(0.70, 0.52, 0.34), n2);              // desert sand
@@ -78,18 +103,27 @@ float3 TerrainAlbedo(float3 P, float3 N, float4 bio, float dist, out float rockW
     // irregular sedimentary bands: a 1D noise lookup along height (warped by the cliff noise), so beds
     // vary in thickness instead of repeating like a sine; it fades to its mean before it can alias
     float bandU = P.y / 23.0 + rn1 * 0.9;
-    float baa = saturate(1 - fwidth(bandU) * 6.0);
-    float strata = lerp(0.5, tNoise.SampleLevel(sWrap, float2(bandU * 0.25, 0.37), 0).r, baa);
-    float strata2 = lerp(0.5, tNoise.SampleLevel(sWrap, float2(bandU * 1.1, 0.71), 0).g, baa * baa);
+    // sample the 1D band lookup at the mip matching its screen-space rate: sampling mip 0 aliased
+    // into fine horizontal contour lines across every slope
+    float2 nsz; tNoise.GetDimensions(nsz.x, nsz.y);
+    float fwB = fwidth(bandU) * nsz.x;
+    float lod1 = log2(max(fwB * 0.25, 1e-4)) + 0.5, lod2 = log2(max(fwB * 1.1, 1e-4)) + 0.5;
+    float baa = saturate(1 - fwidth(bandU) * 3.0);
+    float strata = lerp(0.5, tNoise.SampleLevel(sWrap, float2(bandU * 0.25, 0.37), max(lod1, 0)).r, baa);
+    float strata2 = lerp(0.5, tNoise.SampleLevel(sWrap, float2(bandU * 1.1, 0.71), max(lod2, 0)).g, baa);
     float3 redRock = lerp(float3(0.52, 0.25, 0.13), float3(0.72, 0.42, 0.24), saturate(strata * 1.6 - 0.3)) * (0.88 + 0.18 * strata2);
-    float3 greyRock = lerp(float3(0.27, 0.26, 0.25), float3(0.42, 0.40, 0.37), rn2) * (0.92 + 0.12 * strata2);
+    // granite: large-scale tone shifts (lichen-dark to pale feldspar), darker in eroded gullies,
+    // pale on weathered ridges and spurs
+    float tone = FbmTexP(P.xz / 380.0);
+    float3 greyRock = lerp(float3(0.17, 0.16, 0.15), float3(0.40, 0.37, 0.33), saturate(rn2 * 0.7 + tone * 0.6 - 0.1));
+    greyRock = lerp(greyRock, greyRock * float3(1.08, 0.98, 0.86), saturate(tone * 2.0 - 1.0));   // iron staining
+    greyRock *= saturate(1.0 - gCurv * 0.10) * (1.0 + saturate(-gCurv * 0.08)) * (0.92 + 0.12 * strata2);
     float3 rock = lerp(greyRock, redRock, saturate(desert * 1.6 - 0.2));
     rockW = saturate((slope - 0.28 + (rn2 - 0.5) * 0.18) * 7.0);
     float3 c = lerp(ground, rock, rockW);
 
     // --- snow on high ground, clinging less to steep faces
-    float snowLine = 500.0 + n1 * 90.0;
-    float snow = saturate((P.y - snowLine) / 60.0) * saturate((0.5 - slope) * 4.0 + (P.y - snowLine) / 500.0);
+    float snow = SnowCover(P, slope, n1);
     c = lerp(c, float3(0.86, 0.89, 0.94), snow);
 
     // --- wet banks and lake bed
@@ -136,9 +170,12 @@ TLayer SampleLayer(int layer, float2 uv, float2 gx, float2 gy)
 {
     TLayer t;
     // explicit LOD (array SampleGrad is not accepted by this compiler); slight anisotropy bias
-    float2 dx = gx * 1024.0, dy = gy * 1024.0;
+    // explicit LOD has no anisotropic filtering, so it must follow the long axis of the footprint:
+    // the old geometric-mean LOD under-filtered foreshortened slopes into horizontal moire stripes
+    float3 tdim; tMatA.GetDimensions(tdim.x, tdim.y, tdim.z);
+    float2 dx = gx * tdim.x, dy = gy * tdim.y;
     float lmax = max(dot(dx, dx), dot(dy, dy)), lmin = min(dot(dx, dx), dot(dy, dy));
-    float lod = 0.5 * log2(max(max(sqrt(lmax * lmin), lmax * 0.0625), 1e-8));
+    float lod = 0.5 * log2(max(max(lmax * 0.45, lmin), 1e-8));
     float4 a = tMatA.SampleLevel(sWrap, float3(uv, layer), lod);
     float4 b = tMatB.SampleLevel(sWrap, float3(uv, layer), lod);
     t.alb = a.rgb / LayerAvgLin(layer);
@@ -170,7 +207,13 @@ TLayer GroundLayer(int layer, float2 xz, float tile, float dist)
 TLayer RockLayer(int layer, float3 P, float3 N, float tile, out float3 nW)
 {
     float3 bw = pow(abs(N), 4.0); bw /= dot(bw, 1);
-    float2 ux = P.zy / tile, uy = P.xz / tile, uz = P.xy / tile;
+    // the scan's horizontal bedding repeats every tile in height, which lined up into contour stripes
+    // across whole mountainsides: warp the vertical coordinate with low-frequency noise and shear it
+    // per region so neighbouring faces never share the same phase
+    float warp = (FbmTexP(P.xz / 61.0) - 0.5) * tile * 2.6 + (NoiseP(P.xz / 17.0) - 0.5) * tile * 0.8;
+    float shear = (NoiseGP(P.xz / 140.0) - 0.5) * 0.9;
+    float py = P.y + warp;
+    float2 ux = float2(P.z, py + P.z * shear) / tile, uy = P.xz / tile, uz = float2(P.x, py + P.x * shear) / tile;
     TLayer r = (TLayer)0;
     nW = 0;
     if (bw.x > 0.02) { TLayer t = SampleLayer(layer, ux, ddx(ux), ddy(ux)); AddLayer(r, t, bw.x);
@@ -190,6 +233,10 @@ float4 TerrainPS(VOut i) : SV_Target
     float texel = worldInfo.w;
     float3 Ng = TerrainNormal(P.xz, texel);
     float4 bio = BiomeAt(P.xz);
+    // compare against the heightfield itself: P.y is interpolated across coarse distant triangles,
+    // and that error traced the mesh rows as stripes
+    float hTrue = TerrainHeight(P.xz);
+    gCurv = TerrainCurv(P.xz, hTrue, 6.0) + TerrainCurv(P.xz, hTrue, 18.0) * 0.5;
     float rockW, spec;
     float3 albedo = TerrainAlbedo(P, Ng, bio, dist, rockW, spec);
     float3 N = DetailNormal(P.xz, Ng, dist, rockW);
@@ -201,8 +248,7 @@ float4 TerrainPS(VOut i) : SV_Target
         float desert = saturate(bio.r * 1.4 - 0.15), forest = saturate(bio.g * 1.3 - 0.2), road = saturate(bio.a * 1.5);
         float water = worldInfo.z;
         float shore = saturate(1 - (P.y - water) / 2.5);
-        float snowLine = 500.0 + n1 * 90.0;
-        float snow = saturate((P.y - snowLine) / 60.0) * saturate((0.5 - slope) * 4.0 + (P.y - snowLine) / 500.0);
+        float snow = SnowCover(P, slope, n1);
         // ground weights
         float wGrass = (1 - desert) * (1 - forest);
         float dryPatch = smoothstep(0.55, 0.75, n2 + n1 * 0.3) * (1 - bio.b);
@@ -238,6 +284,7 @@ float4 TerrainPS(VOut i) : SV_Target
             float hR = Luma(r.alb) * r.ao, hG = Luma(g.alb) * g.ao;
             float rw = saturate((rockW - 0.5) * 2.0 + (hR - hG) * 0.6 + 0.5);
             rw = smoothstep(0.0, 1.0, rw);
+            r.alb = lerp(1.0, r.alb, 0.75);   // the scan's bedding is strong: keep it as a texture, not stripes
             g.alb = lerp(g.alb, r.alb, rw); g.rough = lerp(g.rough, r.rough, rw); g.ao = lerp(g.ao, r.ao, rw);
             nGround = lerp(nGround, nR, rw);
         }
@@ -249,7 +296,10 @@ float4 TerrainPS(VOut i) : SV_Target
         }
         // detail fades into the procedural colour far away (it averages to 1 anyway)
         float fade = saturate(1.0 - (dist - 1400.0) / 1200.0);
-        float3 ratio = lerp(1.0, clamp(g.alb, 0.0, 3.0), fade);
+        // the tiling scan repeats visibly across distant slopes: its contrast falls off with distance
+        // on soil (rock keeps its texture, it reads as structure rather than a grid)
+        float tileFade = lerp(saturate(1.0 - (dist - 50.0) / 500.0) * 0.6 + 0.4, 1.0, rockW);
+        float3 ratio = lerp(1.0, clamp(g.alb, 0.0, 3.0), fade * tileFade);
         // keep the rock and snow scans' own colours, tint the soil toward the biome palette
         albedo *= ratio;
         texAO = lerp(1.0, lerp(1.0, g.ao, 0.8), fade);
@@ -261,7 +311,8 @@ float4 TerrainPS(VOut i) : SV_Target
     }
     // cheap cavity AO from the height field
     float hAvg = (TerrainHeight(P.xz + float2(12, 0)) + TerrainHeight(P.xz - float2(12, 0)) + TerrainHeight(P.xz + float2(0, 12)) + TerrainHeight(P.xz - float2(0, 12))) * 0.25;
-    float ao = saturate(1 - (hAvg - P.y) * 0.035) * 0.75 + 0.25;
+    float ao = saturate(1 - (hAvg - hTrue) * 0.035) * 0.75 + 0.25;
+    ao *= saturate(1.0 - gCurv * 0.045 * rockW) * 0.85 + 0.15;   // deep shade in eroded channels
     ao *= 1 - bio.g * 0.25;   // forest canopy occlusion
     ao *= texAO;
     float shadow = misc.w > 0.5 ? 1.0 : SunShadow(P, Ng);

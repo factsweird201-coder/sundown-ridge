@@ -270,12 +270,29 @@ float ShadowCascade(float3 P, float4x4 m, float idx, float bias)
 float SunShadow(float3 P, float3 N)
 {
     float d = dot(P - camPos.xyz, camFwd.xyz);
-    float3 Pb = P + N * (0.04 + d * 0.0015);
-    float s = -1;
-    if (d < cascadeSplits.x) s = ShadowCascade(Pb, shadowVP0, 0, 0.0004);
-    if (s < 0 && d < cascadeSplits.y) s = ShadowCascade(Pb, shadowVP1, 1, 0.0006);
-    if (s < 0 && d < cascadeSplits.z) s = ShadowCascade(Pb, shadowVP2, 2, 0.0010);
+    // normal offset grows with the cascade texel size (~distance); faces turned away from a low
+    // sun get extra push along the light so they don't stripe with acne
+    float ndl = saturate(dot(N, sunDir.xyz));
+    float off = 0.05 + d * 0.0032;
+    float3 Pb = P + N * off * (1.0 + 1.5 * (1.0 - ndl)) + sunDir.xyz * off * 0.6;
+    // pick the cascade, then cross-fade into the next one over the last 15% of its range so the
+    // resolution change never shows as a line across the ground
+    float s = -1, bl = 0, s2 = -1;
+    if (d < cascadeSplits.x)
+    {
+        s = ShadowCascade(Pb, shadowVP0, 0, 0.0004);
+        bl = saturate((d - cascadeSplits.x * 0.85) / (cascadeSplits.x * 0.15));
+        if (bl > 0.001) s2 = ShadowCascade(Pb, shadowVP1, 1, 0.0006);
+    }
+    if (s < 0 && d < cascadeSplits.y)
+    {
+        s = ShadowCascade(Pb, shadowVP1, 1, 0.0006);
+        bl = saturate((d - cascadeSplits.y * 0.88) / (cascadeSplits.y * 0.12));
+        if (bl > 0.001) s2 = ShadowCascade(Pb, shadowVP2, 2, 0.0010);
+    }
+    if (s < 0 && d < cascadeSplits.z) { s = ShadowCascade(Pb, shadowVP2, 2, 0.0010); bl = 0; }
     if (s < 0) s = 1;
+    if (s2 >= 0) s = lerp(s, s2, bl);
     float fade = saturate((d - cascadeSplits.z * 0.85) / (cascadeSplits.z * 0.15));
     return lerp(s, 1, fade);
 }

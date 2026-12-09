@@ -19,3 +19,9 @@ addToLibrary({
   sr_audio_loop: function (id, v) { SRP.audioLoop(id, v); },
   sr_persist: function (p) { SRP.persist(p); },
 });
+addToLibrary({
+  sr_screenshot: function () {
+    // the WebGPU canvas is readable until this task ends
+    Module.canvas.toBlob(b => { if (b) fetch('shot', { method: 'POST', body: b }).catch(() => {}); }, 'image/png');
+  },
+});

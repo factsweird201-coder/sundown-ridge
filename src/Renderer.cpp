@@ -770,7 +770,7 @@ void Renderer::DrawTerrain(const std::vector<Vec4>& patches, bool shadow) {
 }
 
 void Renderer::DrawMeshes(int pass, int cascade) {
-    if (!vbAll.res) return;
+    if (!vbAll.size) return;
     auto* cl = g_gfx.cl;
     D3D12_INDEX_BUFFER_VIEW ibv{ibAll.va, ibAll.size, DXGI_FORMAT_R32_UINT};
     cl->IASetIndexBuffer(&ibv);
@@ -1219,7 +1219,14 @@ void Renderer::RenderUiOnly(const Vec3& clear) {
     uiVerts.clear();
 }
 
+#ifdef __EMSCRIPTEN__
+extern "C" void sr_screenshot();
+#endif
 void Renderer::AfterPresent() {
+#ifdef __EMSCRIPTEN__
+    if (screenshotRequested) { screenshotRequested = false; sr_screenshot(); }
+    return;
+#endif
     if (!shotPending) return;
     shotPending = 0;
     g_gfx.WaitIdle();

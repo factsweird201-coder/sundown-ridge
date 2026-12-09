@@ -1,6 +1,10 @@
 // Core gameplay: states, player, horse, camera, gunplay, interactions, shops, saving.
 #include "Game.h"
 #include "Ui.h"
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#include <cstring>
+#endif
 
 Game g_game;
 
@@ -106,7 +110,31 @@ void Game::ApplyQuality(int q) {
     g_renderer.OnResize();
 }
 
+#ifdef __EMSCRIPTEN__
+// ?set=ao=0,clouds=0 overrides graphics settings for this page load (testing / comparisons)
+static void ApplyUrlSettings(GfxSettings& s) {
+    char buf[256] = {0};
+    EM_ASM({ var m = /[?&]set=([^&]*)/.exec(location.search); stringToUTF8(m ? decodeURIComponent(m[1]) : '', $0, 256); }, buf);
+    for (char* tok = strtok(buf, ","); tok; tok = strtok(nullptr, ",")) {
+        char* eq = strchr(tok, '='); if (!eq) continue;
+        *eq = 0; std::string k = tok; float v = (float)atof(eq + 1);
+        if (k == "ao") s.ao = v != 0;
+        else if (k == "clouds") s.volumetricClouds = v != 0;
+        else if (k == "taa") s.fxaa = v != 0;
+        else if (k == "godRays") s.godRays = v != 0;
+        else if (k == "bloom") s.bloom = v != 0;
+        else if (k == "shadows") s.shadowQuality = (int)v;
+        else if (k == "reflections") s.reflections = v != 0;
+        else if (k == "scale") s.renderScale = Clamp(v, 0.5f, 1.0f);
+        else if (k == "grass") s.grassDensity = (int)v;
+    }
+}
+#endif
+
 void Game::LoadSettings() {
+#ifdef __EMSCRIPTEN__
+    struct UrlOverride { ~UrlOverride() { ApplyUrlSettings(g_renderer.settings); g_renderer.OnResize(); } } urlOverride;
+#endif
     FILE* f = fopen("settings.txt", "r");
 #ifdef __EMSCRIPTEN__
     if (!f) { ApplyQuality(1); return; }   // first visit in a browser: the Medium preset suits most laptops
@@ -300,7 +328,9 @@ void Game::Update(float realDt) {
     pp.steady = Approach(pp.steady, pl.steadyActive ? 1.0f : 0.0f, 6.0f, realDt);
     pp.damage = Approach(pp.damage, state == GS_DEAD ? 1.0f : Saturate(pl.hurtT * 0.8f + (1 - pl.health / 100) * 0.55f), 4.0f, realDt);
     if (state != GS_TITLE) pp.fade = state == GS_DEAD ? Saturate((deathT - 2.5f) / 1.5f) * 0.85f : std::min(1.0f, fadeIn);
-    float sat = 0.88f, warm = 0.16f, con = 1.09f;   // natural, slightly desaturated filmic grade
+    // filmic grade; golden hour pushes the warmth and colour as the sun gets low
+    float golden = Saturate(1.0f - env.sunDir.y * 3.5f) * Saturate(env.sunDir.y * 8.0f + 0.6f) * (1 - env.night);
+    float sat = 1.0f + golden * 0.08f, warm = 0.14f + golden * 0.22f, con = 1.16f;
     if (state == GS_PHOTO) {
         switch (photoFilter) {
         case 1: warm = 0.6f; sat = 1.15f; break;
@@ -310,7 +340,7 @@ void Game::Update(float realDt) {
         default: break;
         }
     }
-    if (state == GS_DEAD) sat = Lerp(0.88f, 0.2f, Saturate(deathT / 3));
+    if (state == GS_DEAD) sat = Lerp(1.0f, 0.2f, Saturate(deathT / 3));
     pp.saturation = sat; pp.warmth = warm; pp.contrast = con;
 
     // listener

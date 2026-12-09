@@ -55,7 +55,7 @@ struct GfxSettings {
 
 struct PostParams {
     float bloom = 0.06f, vignette = 0.55f, grain = 0.025f, letterbox = 0;
-    float saturation = 0.88f, contrast = 1.09f, warmth = 0.16f, godRays = 1.0f;
+    float saturation = 1.0f, contrast = 1.16f, warmth = 0.18f, godRays = 0.65f;
     float damage = 0, steady = 0, fade = 0, exposureOffset = 0;
 };
 
