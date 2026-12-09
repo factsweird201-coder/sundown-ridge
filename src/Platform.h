@@ -51,8 +51,11 @@ struct Platform {
     RECT windowedRect{};
     LONG windowedStyle = 0;
     bool rawSeen = false;
+    int escSynth = 0;
     i64 qpcFreq = 0, qpcStart = 0;
     float rumbleTime = 0;
+#ifndef __EMSCRIPTEN__
     LRESULT HandleMessage(UINT msg, WPARAM wp, LPARAM lp);
+#endif
 };
 extern Platform g_platform;

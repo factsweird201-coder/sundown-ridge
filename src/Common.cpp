@@ -1,5 +1,8 @@
 #include "Common.h"
 #include <cstdarg>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 
 Rng g_rng(0x5D0A1D6Eull);
 static FILE* s_log = nullptr;
@@ -17,10 +20,16 @@ void Fatal(const char* fmt, ...) {
     char buf[2048];
     va_list ap; va_start(ap, fmt); vsnprintf(buf, sizeof buf, fmt, ap); va_end(ap);
     LogWrite("FATAL: %s", buf);
+#ifdef __EMSCRIPTEN__
+    EM_ASM({ if (Module.onFatal) Module.onFatal(UTF8ToString($0)); }, buf);
+    emscripten_force_exit(1);
+    abort();
+#else
     ClipCursor(nullptr);
     ShowCursor(TRUE);
     MessageBoxA(nullptr, buf, "Sundown Ridge - fatal error", MB_OK | MB_ICONERROR);
     ExitProcess(1);
+#endif
 }
 
 std::string Format(const char* fmt, ...) {

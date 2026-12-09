@@ -1,7 +1,11 @@
 // Procedural meshes for vegetation, rocks, frontier buildings and props.
 #include "World.h"
 #include "Renderer.h"
+#ifdef __EMSCRIPTEN__
+extern "C" int sr_text_raster(const char* text, int px, int bold, unsigned char* out, int maxBytes);
+#else
 #include <windows.h>
+#endif
 #include <cstring>
 
 namespace {
@@ -98,6 +102,20 @@ void GableRoof(MeshBuilder& mb, const Mat4& m, float w, float d, float y0, float
 // Painted sign lettering: text rasterised with GDI, merged into rectangles of raised paint,
 // with a darker drop-shade behind, centred at (cx, cy) on the plane z (outside = -z).
 void Lettering(MeshBuilder& mb, const Mat4& m, const char* text, float cx, float cy, float z, float maxW, float maxH, Vec3 col, Vec3 shade) {
+#ifdef __EMSCRIPTEN__
+    // text rasterised by the browser's canvas (see web/platform.js); first 8 bytes return W and H
+    std::vector<u8> on(1 << 20);
+    int wh = sr_text_raster(text, 44, 1, on.data(), (int)on.size());
+    int W = wh >> 16, H = wh & 0xFFFF;
+    if (W <= 0 || H <= 0) return;
+    int x0 = W, x1 = -1, y0 = H, y1 = -1;
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) {
+            bool v = on[y * W + x] > 127;
+            on[y * W + x] = v;
+            if (v) { x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y); }
+        }
+#else
     int len = (int)strlen(text);
     HDC dc = CreateCompatibleDC(nullptr);
     if (!dc) return;
@@ -126,6 +144,7 @@ void Lettering(MeshBuilder& mb, const Mat4& m, const char* text, float cx, float
             if (v) { x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y); }
         }
     SelectObject(dc, oldB); SelectObject(dc, oldF); DeleteObject(bmp); DeleteObject(font); DeleteDC(dc);
+#endif
     if (x1 < x0) return;
     float s = std::min(maxW / (x1 - x0 + 1), maxH / (y1 - y0 + 1));
     float ox = cx - (x0 + x1 + 1) * 0.5f * s, oy = cy + (y0 + y1 + 1) * 0.5f * s;

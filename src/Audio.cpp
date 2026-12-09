@@ -1,11 +1,21 @@
 #include "Audio.h"
+#ifdef __EMSCRIPTEN__
+extern "C" {   // web/platform.js (Web Audio)
+void sr_audio_init();
+void sr_audio_buffer(int id, const short* pcm, int samples, int rate);
+void sr_audio_play(int id, float vol, float pitch, float pan);
+void sr_audio_loop(int id, float vol);
+}
+#else
 #include <xaudio2.h>
 #include <thread>
+#endif
 
 Audio g_audio;
 
 namespace {
 const int SR = 22050;
+#ifndef __EMSCRIPTEN__
 IXAudio2* s_xa = nullptr;
 IXAudio2MasteringVoice* s_master = nullptr;
 UINT32 s_outCh = 2;
@@ -14,6 +24,7 @@ std::vector<Voice> s_pool;
 IXAudio2SourceVoice* s_loop[LOOP_COUNT] = {};
 IXAudio2SourceVoice* s_music[MUSIC_COUNT] = {};
 std::thread s_genThread;
+#endif
 volatile bool s_genDone = false;
 
 // ---------------------------------------------------------------- synthesis helpers
@@ -449,6 +460,24 @@ void Audio::Generate() {
     musics[MUSIC_TITLE].pcm = compose(16, 62, title, false, true, 47);
 }
 
+#ifdef __EMSCRIPTEN__
+bool Audio::Init() {
+    sr_audio_init();
+    double t0 = GetTickCount();
+    Generate();
+    LOG("Audio synthesis: %.0f ms", GetTickCount() - t0);
+    for (int i = 0; i < SFX_COUNT; i++) if (!bufs[i].pcm.empty()) sr_audio_buffer(i, bufs[i].pcm.data(), (int)bufs[i].pcm.size(), SR);
+    for (int i = 0; i < LOOP_COUNT; i++) if (!loops[i].pcm.empty()) sr_audio_buffer(100 + i, loops[i].pcm.data(), (int)loops[i].pcm.size(), SR);
+    for (int i = 0; i < MUSIC_COUNT; i++) if (!musics[i].pcm.empty()) sr_audio_buffer(200 + i, musics[i].pcm.data(), (int)musics[i].pcm.size(), SR);
+    ok = true;
+    return true;
+}
+void Audio::Shutdown() { ok = false; }
+static void PlayId(int id, float vol, float pitch, float pan) {
+    if (vol <= 0.002f) return;
+    sr_audio_play(id, vol, Clamp(pitch, 0.25f, 3.9f), Clamp(pan, -1.0f, 1.0f));
+}
+#else
 bool Audio::Init() {
     typedef HRESULT(WINAPI * PFN)(IXAudio2**, UINT32, XAUDIO2_PROCESSOR);
     const char* dlls[] = {"xaudio2_9.dll", "xaudio2_8.dll"};
@@ -522,9 +551,15 @@ static void PlayBuf(const std::vector<short>& pcm, float vol, float pitch, float
     }
 }
 
+#endif
+
 void Audio::Play(Sfx s, float volume, float pitch) {
     if (!ok) return;
+#ifdef __EMSCRIPTEN__
+    PlayId(s, volume * sfx * master, pitch, 0);
+#else
     PlayBuf(bufs[s].pcm, volume * sfx * master, pitch, 0);
+#endif
 }
 
 void Audio::Play3D(Sfx s, const Vec3& pos, float volume, float pitch, float refDist) {
@@ -534,7 +569,11 @@ void Audio::Play3D(Sfx s, const Vec3& pos, float volume, float pitch, float refD
     float att = refDist / std::max(refDist, dist);
     att *= att > 0.02f ? 1.0f : 0.0f;
     float pan = dist > 0.5f ? Dot(d / dist, lisRight) * 0.85f : 0;
+#ifdef __EMSCRIPTEN__
+    PlayId(s, volume * att * sfx * master, pitch, pan);
+#else
     PlayBuf(bufs[s].pcm, volume * att * sfx * master, pitch, pan);
+#endif
 }
 
 void Audio::SetLoop(Loop l, float v) { loopVol[l] = v; }
@@ -545,11 +584,19 @@ void Audio::Update(float dt, const Vec3& listener, const Vec3& right) {
     if (!ok) return;
     for (int i = 0; i < LOOP_COUNT; i++) {
         loopCur[i] = Approach(loopCur[i], loopVol[i], 2.0f, dt);
+#ifdef __EMSCRIPTEN__
+        sr_audio_loop(100 + i, loopCur[i] * ambience * master);
+#else
         if (s_loop[i]) s_loop[i]->SetVolume(loopCur[i] * ambience * master);
+#endif
     }
     for (int i = 0; i < MUSIC_COUNT; i++) {
         float target = (musicWant == i) ? 1.0f : 0.0f;
         musicCur[i] = Approach(musicCur[i], target, target > musicCur[i] ? 0.5f : 0.8f, dt);
+#ifdef __EMSCRIPTEN__
+        sr_audio_loop(200 + i, musicCur[i] * music * master);
+#else
         if (s_music[i]) s_music[i]->SetVolume(musicCur[i] * music * master);
+#endif
     }
 }

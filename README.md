@@ -3,6 +3,10 @@
 An original open-world Western for Windows, written from scratch in C++ on **DirectX 12**.
 The terrain, town layout, wildlife, music and sound effects are generated in code when the game starts. People are realistic, rigged MakeHuman characters, horses are a detailed rigged model with real animation clips, and buildings wear photoscanned wood, stone and tin. All three are converted from open assets into `build/data/` (see [Credits](CREDITS.md)).
 
+### ▶ [Play it in your browser](https://factsweird201-coder.github.io/sundown-ridge/)
+
+No install: the same game runs on any laptop with a WebGPU browser (latest Chrome or Edge on Windows, Mac or ChromeOS, or Safari 26). It downloads about 60 MB the first time.
+
 ![Mirror Lake Overlook](screenshots/06_vista_mirror_lake.jpg)
 
 ![Characters](screenshots/09_characters.jpg)
@@ -172,3 +176,13 @@ Add `--max` to start with the window maximised. Every 10 seconds the log records
 | `src/Audio.*` | XAudio2 with all sounds synthesised: gunshots with echoes, hooves, wolves, guitar score |
 | `src/Ui.*` | GDI-rasterised font atlas and 2D drawing |
 | `shaders/*.hlsl` | Sky, terrain, mesh, grass, water, particles, post-processing, UI |
+
+## Browser version
+
+`tools/web/` builds the same C++ game for the web (WebAssembly + WebGPU):
+
+- `build_shaders.py` converts the HLSL shaders to WGSL (DXC under Wine → SPIR-V → naga). The result is checked in as `web/gen/shaders.js`.
+- `shrink_data.py` makes a smaller copy of `build/data` (512 px textures) for the download.
+- `build_web.sh` compiles with Emscripten into `web/dist/`.
+
+The renderer is unchanged: `src/web/d3d_shim.h` gives it a Direct3D 12-shaped command list, and `web/gfx.js` replays each frame with WebGPU. Platform, audio and fonts have browser versions in `src/web/` and `web/platform.js`.

@@ -2,9 +2,13 @@
 // heaps, per-frame upload ring, resource creation and shader compilation.
 #pragma once
 #include "Common.h"
+#ifdef __EMSCRIPTEN__
+#include "web/d3d_shim.h"
+#else
 #include <d3d12.h>
 #include <dxgi1_6.h>
 #include <d3dcompiler.h>
+#endif
 
 constexpr u32 kFramesInFlight = 2;
 constexpr u32 kBackBuffers = 3;
@@ -12,12 +16,14 @@ constexpr u32 kInvalid = 0xFFFFFFFFu;
 
 struct GpuBuffer {
     ID3D12Resource* res = nullptr;
+    u32 id = 0;           // web backend: JS buffer handle
     D3D12_GPU_VIRTUAL_ADDRESS va = 0;
     u32 size = 0;
 };
 
 struct Texture {
     ID3D12Resource* res = nullptr;
+    u32 id = 0;           // web backend: JS texture handle
     u32 w = 0, h = 0;
     DXGI_FORMAT fmt = DXGI_FORMAT_UNKNOWN;
     D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COMMON;
@@ -61,9 +67,14 @@ public:
     // Persistent SRVs live in a CPU-only heap; each draw copies what it needs
     // into a contiguous block of the per-frame shader-visible ring.
     u32 AllocSrvSlot();
+#ifdef __EMSCRIPTEN__
+    D3D12_CPU_DESCRIPTOR_HANDLE RtvCpu(u32 i) const { return {i < rtvTex.size() ? rtvTex[i] : 0}; }
+    D3D12_CPU_DESCRIPTOR_HANDLE DsvCpu(u32 i) const { return {i < dsvTex.size() ? dsvTex[i] : 0}; }
+#else
     D3D12_CPU_DESCRIPTOR_HANDLE SrvCpu(u32 i) const { return {srvCpuStart.ptr + (SIZE_T)i * srvInc}; }
     D3D12_CPU_DESCRIPTOR_HANDLE RtvCpu(u32 i) const { return {rtvStart.ptr + (SIZE_T)i * rtvInc}; }
     D3D12_CPU_DESCRIPTOR_HANDLE DsvCpu(u32 i) const { return {dsvStart.ptr + (SIZE_T)i * dsvInc}; }
+#endif
     // Copies `count` SRV slots (kInvalid = null texture) into the frame ring, returns the table start.
     // Every table is kTableSize SRVs (t1..t15). Entries past `count` come from tableTail (t9..t15).
     static constexpr u32 kTableSize = 15;
@@ -96,16 +107,25 @@ public:
     void SetRenderTargets(Texture* const* rts, u32 count, Texture* depth);
     void SetBackBufferTarget();
     void SetViewport(u32 w, u32 h);
+#ifdef __EMSCRIPTEN__
+    ID3D12Resource* BackBufferResource() const { return nullptr; }
+    D3D12_CPU_DESCRIPTOR_HANDLE BackRtv() const { return {0xFFFFFFFFu}; }
+#else
     ID3D12Resource* BackBufferResource() const { return backBuffers[backIndex]; }
     D3D12_CPU_DESCRIPTOR_HANDLE BackRtv() const { return RtvCpu(backRtv[backIndex]); }
+#endif
     ID3DBlob* Compile(const char* src, const char* name, const char* entry, const char* target, const D3D_SHADER_MACRO* defines = nullptr);
     ID3D12PipelineState* CreatePipeline(const PipelineDesc& d, ID3D12RootSignature* rs);
 
+#ifdef __EMSCRIPTEN__
+    ID3D12GraphicsCommandList* cl = nullptr;
+#else
     ID3D12Device* dev = nullptr;
     ID3D12CommandQueue* queue = nullptr;
     ID3D12GraphicsCommandList* cl = nullptr;
     IDXGIFactory4* factory = nullptr;
     IDXGISwapChain3* swap = nullptr;
+#endif
     std::string adapterName;
     u64 adapterVram = 0;
     u32 width = 0, height = 0;
@@ -121,6 +141,19 @@ public:
     const char* passName[kTs] = {};
     float passMs[kTs] = {};
 
+#ifdef __EMSCRIPTEN__
+public:
+    // web backend state (GfxWeb.cpp)
+    struct SrvDesc { u32 kind = 0, id = 0, off = 0, size = 0; };   // kind 0 none, 1 texture, 2 upload-buffer view
+    std::vector<SrvDesc> srvs;
+    std::vector<u32> tables;            // kTableSize slots per bound table, this frame
+    std::vector<u32> rtvTex, dsvTex;    // RTV/DSV index -> texture id
+    u8* uploadMem = nullptr;
+    size_t uploadOffset = 0;
+    std::vector<u32> srvFree;
+    static constexpr size_t kUploadSize = 24 << 20;
+    WebCommandList webList;
+#else
 private:
     void CreateBackBuffers();
     void ImmediateBegin();
@@ -174,5 +207,6 @@ private:
 
     HMODULE compilerDll = nullptr;
     pD3DCompile compileFn = nullptr;
+#endif
 };
 extern Gfx g_gfx;

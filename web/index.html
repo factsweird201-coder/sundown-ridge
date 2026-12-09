@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sundown Ridge</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0d0a08; overflow: hidden; font-family: Georgia, 'Palatino Linotype', serif; color: #e9dcc3; }
+  #game { position: fixed; inset: 0; }
+  #canvas { width: 100%; height: 100%; display: block; outline: none; cursor: default; }
+  #overlay { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px;
+    background: radial-gradient(ellipse at 50% 70%, #5a2d14 0%, #2a1509 45%, #0d0a08 100%); transition: opacity .6s; z-index: 2; text-align: center; padding: 24px; }
+  #overlay.hidden { opacity: 0; pointer-events: none; }
+  h1 { margin: 0; font-family: Rockwell, 'Bookman Old Style', Georgia, serif; font-size: clamp(42px, 8vw, 96px); letter-spacing: .06em; color: #f3c27a;
+    text-shadow: 0 3px 0 #6b3412, 0 10px 30px rgba(0,0,0,.6); }
+  .sub { font-size: 18px; opacity: .85; letter-spacing: .12em; text-transform: uppercase; }
+  #bar { width: min(460px, 80vw); height: 10px; border: 1px solid #a8743e; border-radius: 6px; overflow: hidden; background: rgba(0,0,0,.4); }
+  #fill { height: 100%; width: 0; background: linear-gradient(90deg, #b5651d, #f3c27a); transition: width .2s; }
+  #status { font-size: 16px; min-height: 1.4em; opacity: .9; }
+  #err { display: none; max-width: 640px; font-size: 17px; line-height: 1.5; background: rgba(0,0,0,.45); border: 1px solid #8a4b23; border-radius: 10px; padding: 18px 22px; }
+  .keys { font-size: 14px; opacity: .7; line-height: 1.7; max-width: 640px; }
+  a { color: #f3c27a; }
+  #hint { display: none; position: fixed; left: 50%; bottom: 12%; transform: translateX(-50%); padding: 8px 16px; border-radius: 8px; z-index: 1;
+    background: rgba(20,12,6,.72); border: 1px solid #8a5a2b; font-size: 16px; pointer-events: none; letter-spacing: .04em; }
+</style>
+</head>
+<body>
+<div id="game"><canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas></div>
+<div id="hint">Click to look around</div>
+<div id="overlay">
+  <h1>SUNDOWN RIDGE</h1>
+  <div class="sub">An open-world western</div>
+  <div id="bar"><div id="fill"></div></div>
+  <div id="status">Loading…</div>
+  <div id="err"></div>
+  <div class="keys">WASD move · Mouse look · Shift run · E interact / mount · Right mouse aim · Left mouse shoot · M map · Esc pause<br>
+    Click the game to capture the mouse. Works best in Chrome or Edge on a laptop with a recent graphics driver.</div>
+</div>
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const status = t => { $('status').textContent = t; };
+  function fail(html) {
+    $('err').innerHTML = html; $('err').style.display = 'block'; $('bar').style.display = 'none'; status('');
+    $('overlay').classList.remove('hidden');
+  }
+  if (!navigator.gpu) {
+    fail('<b>Your browser can\'t run this game yet.</b><br>Sundown Ridge needs <b>WebGPU</b>. Open this page in the latest ' +
+      '<b>Google Chrome</b> or <b>Microsoft Edge</b> (Windows, Mac or ChromeOS), or <b>Safari 26</b> on a Mac.');
+    return;
+  }
+  // ---- assets: fetched in parallel with the engine, gunzipped in the browser
+  let total = 0, got = 0, wasmDone = false;
+  const show = () => { $('fill').style.width = (total ? Math.min(100, 100 * got / total) : 0).toFixed(1) + '%'; };
+  async function fetchGz(name, size) {
+    const r = await fetch('data/' + name.replace(/\//g, '_') + '.gz');
+    if (!r.ok) throw new Error('missing ' + name);
+    const counted = new TransformStream({ transform(chunk, c) { got += chunk.byteLength; show(); c.enqueue(chunk); } });
+    const stream = r.body.pipeThrough(counted).pipeThrough(new DecompressionStream('gzip'));
+    return [name, new Uint8Array(await new Response(stream).arrayBuffer())];
+  }
+  const assets = fetch('data/files.txt').then(r => r.text()).then(t => {
+    const list = t.trim().split('\n').map(l => l.trim().split(' ')).filter(x => x.length === 2);
+    for (const [, s] of list) total += +s;
+    status('Riding into town… (downloading ' + Math.round(total / 1e6) + ' MB)');
+    return Promise.all(list.map(([n, s]) => fetchGz(n, +s)));
+  });
+
+  window.Module = {
+    canvas: $('canvas'),
+    preRun: [function () {
+      Module.addRunDependency('assets');
+      assets.then(files => {
+        for (const [name, data] of files) {
+          const path = '/data/' + name;
+          const parts = path.split('/').slice(1, -1);
+          let dir = '';
+          for (const p of parts) { dir += '/' + p; try { FS.mkdir(dir); } catch (e) {} }
+          FS.writeFile(path, data);
+        }
+        status('Building the frontier…');
+        Module.removeRunDependency('assets');
+      }).catch(e => fail('<b>Couldn\'t download the game files.</b><br>' + e.message + '<br>Check your connection and reload the page.'));
+    }],
+    print: t => console.log(t),
+    printErr: t => console.warn(t),
+    onReady: function () {
+      $('overlay').classList.add('hidden');
+      // free the unpacked copies; the game has already loaded them
+      try { for (const f of FS.readdir('/data/chars')) if (f.endsWith('.chr')) FS.unlink('/data/chars/' + f); FS.unlink('/data/buildings.tex'); } catch (e) {}
+      $('canvas').focus();
+    },
+    onFatal: function (msg) {
+      const m = String(msg);
+      if (/nogpu|noadapter/.test(m))
+        fail('<b>No compatible graphics adapter was found.</b><br>WebGPU is available in this browser but your GPU or driver isn\'t supported. ' +
+          'Try updating your graphics driver, or use Chrome / Edge with hardware acceleration turned on (Settings → System).');
+      else fail('<b>Something went wrong.</b><br>' + m.replace(/</g, '&lt;') + '<br><br>Reload the page to try again.');
+    },
+  };
+  status('Loading the engine…');
+})();
+</script>
+<script src="shaders.js"></script>
+<script src="sundown.js" async></script>
+</body>
+</html>

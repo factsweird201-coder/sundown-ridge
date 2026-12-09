@@ -3,7 +3,11 @@
 // vertex; the palettes (t13) hold world-space 3x4 bone matrices as rows of float4. Per-draw textures:
 // tModA = sRGB albedo (alpha = coverage), tModB = tangent-space normal (OpenGL y-up).
 
+#ifdef WEB
+StructuredBuffer<float4> tPalette : register(t13);   // WebGPU has no typed buffers
+#else
 Buffer<float4> tPalette : register(t13);   // all of this frame's bone palettes
+#endif
 
 struct SkinVIn
 {

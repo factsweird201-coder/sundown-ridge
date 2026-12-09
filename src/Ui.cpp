@@ -3,6 +3,21 @@
 
 Ui g_ui;
 
+#ifdef __EMSCRIPTEN__
+// glyph atlas drawn by the browser's canvas text renderer (web/platform.js)
+extern "C" void sr_font_atlas(u8* rgba, int aw, int ah, float* glyphs, float* lineHeights, float px0, float px1);
+void Ui::Init() {
+    const int AW = 1024, AH = 2048;
+    std::vector<u32> px(AW * AH, 0);
+    float g[2 * 96 * 9] = {}, lh[2] = {};
+    sr_font_atlas((u8*)px.data(), AW, AH, g, lh, fontPx[0], fontPx[1]);
+    for (int f = 0; f < 2; f++) {
+        lineHeight[f] = lh[f];
+        for (int c = 0; c < 96; c++) memcpy(&glyphs[f][c], &g[(f * 96 + c) * 9], sizeof(Glyph));
+    }
+    g_renderer.fontTex = g_gfx.CreateTexture2D(AW, AH, DXGI_FORMAT_R8G8B8A8_UNORM, px.data(), AW * 4, 4);
+}
+#else
 void Ui::Init() {
     const int AW = 1024, AH = 2048;
     HDC dc = CreateCompatibleDC(nullptr);
@@ -73,6 +88,8 @@ void Ui::Init() {
     for (auto f : fonts) DeleteObject(f);
     DeleteObject(bmp); DeleteDC(dc);
 }
+
+#endif
 
 void Ui::BeginFrame(float sw, float sh) { w = sw; h = sh; scale = sh / 1080.0f; }
 

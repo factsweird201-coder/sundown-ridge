@@ -120,7 +120,11 @@ void Game::DrawTitle() {
         case 4: quitRequested = true; break;
         }
     }
+#ifdef __EMSCRIPTEN__
+    u.Text("WebGPU  |  Every sight and sound generated at launch", u.w - u.S(40), u.h - u.S(56), u.S(22), Parch(0.45f), ALIGN_RIGHT);
+#else
     u.Text("DirectX 12  |  Every sight and sound generated at launch", u.w - u.S(40), u.h - u.S(56), u.S(22), Parch(0.45f), ALIGN_RIGHT);
+#endif
     (void)in;
 }
 

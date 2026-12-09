@@ -1,7 +1,11 @@
 // SUNDOWN RIDGE - entry point and frame loop.
 #include "Game.h"
 #include "Ui.h"
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#else
 #include <shellapi.h>
+#endif
 
 static void HandleResize() {
     if (g_platform.resized && !g_platform.minimized && g_platform.width > 0 && g_platform.height > 0) {
@@ -220,6 +224,96 @@ static void DrawModelScene() {
     }
 }
 
+static bool s_tour = false, s_models = false;
+static double s_last = 0, s_fpsTimer = 0, s_cpuUpd = 0, s_cpuWait = 0, s_cpuRec = 0, s_cpuPresent = 0;
+static int s_fpsFrames = 0;
+static float s_autoT = 0;
+
+static void Shutdown() {
+    if (g_game.state == GS_PLAY) g_game.SaveGame();
+    g_game.SaveSettings();
+    g_gfx.WaitIdle();
+    g_audio.Shutdown();
+    g_renderer.Shutdown();
+    g_gfx.Shutdown();
+    LOG("Goodbye");
+}
+
+// One frame of the game loop; returns false when the game should exit.
+static bool RunFrame() {
+    if (g_platform.quit || g_game.quitRequested) return false;
+    bool tour = s_tour, models = s_models;
+    float& autoT = s_autoT;
+    g_platform.Pump();
+    HandleResize();
+    if (g_platform.minimized) { Sleep(30); g_platform.EndFrame(); return true; }
+    double now = g_platform.Now();
+    float dt = (float)(now - s_last);
+    s_last = now;
+#ifdef __EMSCRIPTEN__
+    dt = std::min(dt, 0.1f);   // hidden tabs pause requestAnimationFrame
+#endif
+
+    if (tour) {
+        float prev = autoT;
+        autoT += std::min(dt, 0.05f);
+        if (prev < 2 && autoT >= 2) g_renderer.RequestScreenshot();   // title screen
+        Tour(autoT, prev);
+        if (autoT > 55) return false;
+    }
+    if (models) {
+        float prev = autoT;
+        autoT += std::min(dt, 0.05f);
+        Models(autoT, prev);
+        if (autoT > 5 + (g_modelCount - g_modelFirst) * 3 + 0.5f) return false;
+    }
+
+    double c0 = g_platform.Now();
+    g_game.Update(dt);
+    double c1 = g_platform.Now();
+    g_gfx.BeginFrame();
+    double c2 = g_platform.Now();
+    g_renderer.BeginFrame(g_game.cam, g_game.env);
+    g_world.DrawProps(g_renderer, g_game.cam, g_renderer.settings.treeDistance);
+    g_game.Draw();
+    if (models) DrawModelScene();
+    g_game.DrawHud();
+    g_renderer.drawUi = !g_game.hideUiThisFrame;
+    g_renderer.Render();
+    double c3 = g_platform.Now();
+    g_gfx.EndFrame(g_renderer.settings.vsync);
+    double c4 = g_platform.Now();
+    s_cpuUpd += c1 - c0; s_cpuWait += c2 - c1; s_cpuRec += c3 - c2; s_cpuPresent += c4 - c3;
+    g_renderer.AfterPresent();
+    g_platform.EndFrame();
+    if (tour) { auto& in = g_platform.in; in.key['E'] = in.key['W'] = in.key[VK_SHIFT] = in.key['M'] = in.key[VK_ESCAPE] = false; in.mouse[0] = in.mouse[1] = false; }
+
+    s_fpsTimer += dt; s_fpsFrames++;
+    if (s_fpsTimer > 10) {
+        LOG("fps %.1f  instances %d  draws %d  npcs %zu  animals %zu  particles %zu", s_fpsFrames / s_fpsTimer, g_renderer.stats_instances,
+            g_renderer.stats_draws, g_game.npcs.size(), g_game.animals.size(), g_game.particles.size());
+        double k = 1000.0 / s_fpsFrames;
+        LOG("  cpu ms: update %.1f  waitGpu %.1f  record %.1f  present %.1f | gpu %.1f ms at %ux%u", s_cpuUpd * k, s_cpuWait * k, s_cpuRec * k, s_cpuPresent * k,
+            g_gfx.gpuMs, g_renderer.SceneW(), g_renderer.SceneH());
+        char buf[512]; int n = 0;
+        for (u32 i = 0; i < g_gfx.passCount && n < 480; i++) n += snprintf(buf + n, sizeof buf - n, " %s %.1f", g_gfx.passName[i], g_gfx.passMs[i]);
+        LOG("  gpu passes:%s", buf);
+        s_cpuUpd = s_cpuWait = s_cpuRec = s_cpuPresent = 0;
+        s_fpsTimer = 0; s_fpsFrames = 0;
+    }
+    return true;
+}
+
+#ifdef __EMSCRIPTEN__
+static void WebFrame() {
+    if (!RunFrame()) { Shutdown(); emscripten_cancel_main_loop(); }
+}
+
+int main() {
+    LogInit("SundownRidge.log");
+    LOG("Sundown Ridge starting (web)");
+    bool maximize = false;
+#else
 int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     LogInit("SundownRidge.log");
     LOG("Sundown Ridge starting");
@@ -234,9 +328,14 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
         if (wcscmp(argv[i], L"--models-from") == 0 && i + 1 < argc) { models = true; g_modelFirst = _wtoi(argv[++i]); }
         if (wcscmp(argv[i], L"--max") == 0) maximize = true;
     }
+    s_tour = tour; s_models = models;
+#endif
 
     if (!g_platform.Init("Sundown Ridge", 1600, 900)) Fatal("Could not create the window.");
+#ifndef __EMSCRIPTEN__
     if (maximize) { ShowWindow(g_platform.hwnd, SW_MAXIMIZE); g_platform.Pump(); }
+#endif
+    (void)maximize;
     g_gfx.Init(g_platform.hwnd, g_platform.width, g_platform.height);
     g_renderer.Init();
     g_ui.Init();
@@ -255,72 +354,14 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     LoadingFrame(1.0f, "Saddling up");
     g_game.Init();
 
-    double last = g_platform.Now();
-    double fpsTimer = 0; int fpsFrames = 0;
-    double cpuUpd = 0, cpuWait = 0, cpuRec = 0, cpuPresent = 0;
-    float autoT = 0;
-    while (!g_platform.quit && !g_game.quitRequested) {
-        g_platform.Pump();
-        HandleResize();
-        if (g_platform.minimized) { Sleep(30); g_platform.EndFrame(); continue; }
-        double now = g_platform.Now();
-        float dt = (float)(now - last);
-        last = now;
-
-        if (tour) {
-            float prev = autoT;
-            autoT += std::min(dt, 0.05f);
-            if (prev < 2 && autoT >= 2) g_renderer.RequestScreenshot();   // title screen
-            Tour(autoT, prev);
-            if (autoT > 55) break;
-        }
-        if (models) {
-            float prev = autoT;
-            autoT += std::min(dt, 0.05f);
-            Models(autoT, prev);
-            if (autoT > 5 + (g_modelCount - g_modelFirst) * 3 + 0.5f) break;
-        }
-
-        double c0 = g_platform.Now();
-        g_game.Update(dt);
-        double c1 = g_platform.Now();
-        g_gfx.BeginFrame();
-        double c2 = g_platform.Now();
-        g_renderer.BeginFrame(g_game.cam, g_game.env);
-        g_world.DrawProps(g_renderer, g_game.cam, g_renderer.settings.treeDistance);
-        g_game.Draw();
-        if (models) DrawModelScene();
-        g_game.DrawHud();
-        g_renderer.drawUi = !g_game.hideUiThisFrame;
-        g_renderer.Render();
-        double c3 = g_platform.Now();
-        g_gfx.EndFrame(g_renderer.settings.vsync);
-        double c4 = g_platform.Now();
-        cpuUpd += c1 - c0; cpuWait += c2 - c1; cpuRec += c3 - c2; cpuPresent += c4 - c3;
-        g_renderer.AfterPresent();
-        g_platform.EndFrame();
-        if (tour) { auto& in = g_platform.in; in.key['E'] = in.key['W'] = in.key[VK_SHIFT] = in.key['M'] = in.key[VK_ESCAPE] = false; in.mouse[0] = in.mouse[1] = false; }
-
-        fpsTimer += dt; fpsFrames++;
-        if (fpsTimer > 10) {
-            LOG("fps %.1f  instances %d  draws %d  npcs %zu  animals %zu  particles %zu", fpsFrames / fpsTimer, g_renderer.stats_instances,
-                g_renderer.stats_draws, g_game.npcs.size(), g_game.animals.size(), g_game.particles.size());
-            double k = 1000.0 / fpsFrames;
-            LOG("  cpu ms: update %.1f  waitGpu %.1f  record %.1f  present %.1f | gpu %.1f ms at %ux%u", cpuUpd * k, cpuWait * k, cpuRec * k, cpuPresent * k,
-                g_gfx.gpuMs, g_renderer.SceneW(), g_renderer.SceneH());
-            char buf[512]; int n = 0;
-            for (u32 i = 0; i < g_gfx.passCount && n < 480; i++) n += snprintf(buf + n, sizeof buf - n, " %s %.1f", g_gfx.passName[i], g_gfx.passMs[i]);
-            LOG("  gpu passes:%s", buf);
-            cpuUpd = cpuWait = cpuRec = cpuPresent = 0;
-            fpsTimer = 0; fpsFrames = 0;
-        }
-    }
-    if (g_game.state == GS_PLAY) g_game.SaveGame();
-    g_game.SaveSettings();
-    g_gfx.WaitIdle();
-    g_audio.Shutdown();
-    g_renderer.Shutdown();
-    g_gfx.Shutdown();
-    LOG("Goodbye");
+    s_last = g_platform.Now();
+#ifdef __EMSCRIPTEN__
+    EM_ASM({ if (Module.onReady) Module.onReady(); });
+    emscripten_set_main_loop(WebFrame, 0, false);
     return 0;
+#else
+    while (RunFrame()) {}
+    Shutdown();
+    return 0;
+#endif
 }

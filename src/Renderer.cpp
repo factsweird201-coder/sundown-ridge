@@ -166,6 +166,7 @@ void Renderer::BuildCloudNoise() {
 }
 
 void Renderer::Init() {
+#ifndef __EMSCRIPTEN__
     // Root signature: b0 frame CBV, b1 draw CBV, table t1..t8, static samplers.
     D3D12_DESCRIPTOR_RANGE range{};
     range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV; range.NumDescriptors = Gfx::kTableSize; range.BaseShaderRegister = 1;
@@ -194,6 +195,7 @@ void Renderer::Init() {
         Fatal("Root signature: %s", err ? (char*)err->GetBufferPointer() : "?");
     HRCHECK(g_gfx.dev->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&rootSig)));
     blob->Release();
+#endif
 
     BuildPipelines();
 
@@ -1159,6 +1161,7 @@ void Renderer::Render() {
     g.Timestamp("ui");
 
     // --- screenshot copy
+#ifndef __EMSCRIPTEN__
     if (screenshotRequested) {
         screenshotRequested = false;
         D3D12_RESOURCE_DESC bd{};
@@ -1180,6 +1183,7 @@ void Renderer::Render() {
             shotW = g.width; shotH = g.height; shotPitch = fp.Footprint.RowPitch; shotPending = 1;
         }
     }
+#endif
 }
 
 
@@ -1222,6 +1226,9 @@ void Renderer::AfterPresent() {
     SaveScreenshot();
 }
 
+#ifdef __EMSCRIPTEN__
+void Renderer::SaveScreenshot() {}
+#else
 void Renderer::SaveScreenshot() {
     if (!shotReadback) return;
     u8* p = nullptr;
@@ -1252,3 +1259,4 @@ void Renderer::SaveScreenshot() {
     D3D12_RANGE none{0, 0};
     shotReadback->Unmap(0, &none);
 }
+#endif

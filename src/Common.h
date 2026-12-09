@@ -1,8 +1,12 @@
 // SUNDOWN RIDGE - common utilities: logging, math, random, noise.
 #pragma once
+#ifdef __EMSCRIPTEN__
+#include "web/win_shim.h"
+#else
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#endif
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -21,6 +25,13 @@ void LogInit(const char* path);
 void LogWrite(const char* fmt, ...);
 #define LOG(...) LogWrite(__VA_ARGS__)
 [[noreturn]] void Fatal(const char* fmt, ...);
+// browser build: copies a just-written save/settings file into localStorage (no-op natively)
+#ifdef __EMSCRIPTEN__
+extern "C" void sr_persist(const char* path);
+inline void PersistFile(const char* path) { sr_persist(path); }
+#else
+inline void PersistFile(const char*) {}
+#endif
 #define HRCHECK(x) do { HRESULT _hr = (x); if (FAILED(_hr)) Fatal("%s failed: 0x%08lX\n(%s:%d)", #x, (unsigned long)_hr, __FILE__, __LINE__); } while (0)
 
 template <class T> inline void SafeRelease(T*& p) { if (p) { p->Release(); p = nullptr; } }

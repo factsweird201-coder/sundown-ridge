@@ -18,6 +18,10 @@ static float SegDist(Vec2 p, Vec2 a, Vec2 b, float* tOut = nullptr) {
 }
 
 template <class F> static void ParallelRows(int rows, F fn) {
+#ifdef __EMSCRIPTEN__
+    for (int r = 0; r < rows; r++) fn(r);   // no threads in the browser build
+    return;
+#endif
     unsigned n = std::max(1u, std::min(4u, std::thread::hardware_concurrency()));
     std::vector<std::thread> th;
     for (unsigned t = 0; t < n; t++)

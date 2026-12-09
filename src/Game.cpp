@@ -108,6 +108,9 @@ void Game::ApplyQuality(int q) {
 
 void Game::LoadSettings() {
     FILE* f = fopen("settings.txt", "r");
+#ifdef __EMSCRIPTEN__
+    if (!f) { ApplyQuality(1); return; }   // first visit in a browser: the Medium preset suits most laptops
+#endif
     if (!f) return;
     GfxSettings& s = g_renderer.settings;
     char key[64]; float v;
@@ -130,7 +133,9 @@ void Game::LoadSettings() {
         else if (k == "master") g_audio.master = v;
         else if (k == "music") g_audio.music = v;
         else if (k == "sfx") g_audio.sfx = v;
+#ifndef __EMSCRIPTEN__
         else if (k == "fullscreen" && v != 0) g_platform.SetFullscreen(true);
+#endif
     }
     fclose(f);
     g_renderer.OnResize();
@@ -145,6 +150,7 @@ void Game::SaveSettings() {
     fprintf(f, "treeDistance %.0f\nfov %.0f\nmouseSens %.2f\ninvertY %d\nmaster %.2f\nmusic %.2f\nsfx %.2f\nfullscreen %d\n", s.treeDistance, s.fovDeg,
             opts.mouseSens, opts.invertY, g_audio.master, g_audio.music, g_audio.sfx, g_platform.fullscreen);
     fclose(f);
+    PersistFile("settings.txt");
 }
 
 // ------------------------------------------------------------------ save / load
@@ -168,6 +174,7 @@ bool Game::SaveGame() {
     fprintf(f, "active %d\n", activeBounty);
     fprintf(f, "waypoint %d %.1f %.1f\n", hasWaypoint, waypoint.x, waypoint.z);
     fclose(f);
+    PersistFile("save.txt");
     hasSave = true;
     return true;
 }

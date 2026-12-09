@@ -15,7 +15,7 @@ for f in "${ENGINE[@]}" "${GAME[@]}"; do
   o=build/obj/${${f:t}%.cpp}.o
   if [[ ! -f $o || $f -nt $o || src/ShaderSources.inc -nt $o || -n $(find src -name '*.h' -newer $o 2>/dev/null) ]]; then
     echo "  CXX $f"
-    $CXX $FLAGS -c $f -o $o &
+    nice -n 19 $CXX $FLAGS -c $f -o $o
   fi
   objs+=($o)
 done

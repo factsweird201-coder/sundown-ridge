@@ -8,3 +8,6 @@ src/ShaderSources.inc
 *.log
 *.exe
 test/run.out
+web/dist/
+build/webobj/
+build/webdata/
