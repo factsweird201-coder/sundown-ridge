@@ -22,8 +22,10 @@ LINK=(-sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456 -sMAXIMUM_MEMORY=429496
       '-sEXPORTED_RUNTIME_METHODS=["FS","UTF8ToString","addRunDependency","removeRunDependency"]' -sENVIRONMENT=web
       -sFORCE_FILESYSTEM=1 --js-library web/gfx_lib.js --pre-js web/gfx.js --pre-js web/platform.js)
 nice -n 19 em++ $FLAGS $objs -o web/dist/sundown.js $LINK
-cp web/index.html web/dist/index.html
 cp web/gen/shaders.js web/dist/shaders.js
+# cache busting: stamp a build id into every URL index.html loads
+SRVER=$(cat web/dist/sundown.wasm web/dist/sundown.js web/dist/shaders.js | md5 -q | cut -c1-10)
+sed "s/__SRVER__/$SRVER/g" web/index.html > web/dist/index.html
 # assets: gzipped individually, unpacked in the browser by index.html (DecompressionStream)
 [[ -d build/webdata ]] || python3 tools/web/shrink_data.py
 mkdir -p web/dist/data

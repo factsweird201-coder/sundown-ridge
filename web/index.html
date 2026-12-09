@@ -53,7 +53,7 @@
   let total = 0, got = 0, wasmDone = false;
   const show = () => { $('fill').style.width = (total ? Math.min(100, 100 * got / total) : 0).toFixed(1) + '%'; };
   async function fetchGz(name, size) {
-    const r = await fetch('data/' + name.replace(/\//g, '_') + '.gz');
+    const r = await fetch('data/' + name.replace(/\//g, '_') + '.gz?s=' + size);
     if (!r.ok) throw new Error('missing ' + name);
     const parts = [];
     let n = 0;
@@ -69,7 +69,7 @@
     if (head[0] === 0x1f && head[1] === 0x8b) blob = await new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).blob();
     return [name, new Uint8Array(await blob.arrayBuffer())];
   }
-  const assets = fetch('data/files.txt').then(r => r.text()).then(t => {
+  const assets = fetch('data/files.txt?v=__SRVER__').then(r => r.text()).then(t => {
     const list = t.trim().split('\n').map(l => l.trim().split(' ')).filter(x => x.length === 2);
     for (const [, s] of list) total += +s;
     status('Riding into town… (downloading ' + Math.round(total / 1e6) + ' MB)');
@@ -77,6 +77,8 @@
   });
 
   window.Module = {
+    // every build gets its own URLs (build_web.sh stamps __SRVER__), so a cached old engine never meets new data
+    locateFile: p => p + '?v=__SRVER__',
     canvas: $('canvas'),
     preRun: [function () {
       Module.addRunDependency('assets');
@@ -111,7 +113,7 @@
   status('Loading the engine…');
 })();
 </script>
-<script src="shaders.js"></script>
-<script src="sundown.js" async></script>
+<script src="shaders.js?v=__SRVER__"></script>
+<script src="sundown.js?v=__SRVER__" async></script>
 </body>
 </html>
