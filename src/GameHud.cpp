@@ -144,6 +144,7 @@ void Game::DrawPlayHud() {
     DrawMinimap(mcx, mcy, mr);
     DrawCores(mcx + mr + u.S(34), mcy - mr + u.S(26));
     DrawCompass();
+    DrawLawHud();
     // money / time
     float rx = u.w - u.S(48), ty = u.S(36);
     u.Text(Format("$%d", pl.money), rx, ty, u.S(44), Parch(), ALIGN_RIGHT, FONT_BODY);
@@ -301,8 +302,28 @@ void Game::DrawMinimap(float cx, float cy, float r) {
     for (auto& a : animals) {
         if (a.state == AS_DEAD && !a.skinned) { Vec2 s = toScreen(a.pose.pos, false, in); if (in) u.Circle(s.x, s.y, u.S(3), RGBA(0.95f, 0.95f, 0.95f, 0.85f)); }
     }
+    if (lawState == LAW_WANTED) {   // the search area, clipped to the minimap
+        float sx = (lawCenter.x - p.x) * scale, sy = -(lawCenter.z - p.z) * scale;
+        float a = -camYaw, cs = cosf(a), sn = sinf(a);
+        Vec2 c0(cx + sx * cs - sy * sn, cy + sx * sn + sy * cs);
+        float rr = lawRadius * scale;
+        for (int i = 0; i < 72; i++) {
+            float t0 = i * TAU / 72;
+            Vec2 q(c0.x + cosf(t0) * rr, c0.y + sinf(t0) * rr);
+            if (Length(q - Vec2(cx, cy)) < r - u.S(3)) u.Circle(q.x, q.y, u.S(2.2f), Blood(0.85f));
+        }
+        // a wash inside it: dots on a grid
+        float stepPx = u.S(9);
+        for (float gy = -r; gy <= r; gy += stepPx)
+            for (float gx = -r; gx <= r; gx += stepPx) {
+                Vec2 q(cx + gx, cy + gy);
+                if (gx * gx + gy * gy > (r - u.S(4)) * (r - u.S(4)) || Length(q - c0) > rr) continue;
+                u.Circle(q.x, q.y, u.S(1.6f), Blood(0.35f));
+            }
+    }
     for (auto& n : npcs) {
-        if (n.state == NS_COMBAT) { Vec2 s = toScreen(n.pose.pos, false, in); if (in) u.Circle(s.x, s.y, u.S(4), Blood(0.95f)); }
+        if (n.role == ROLE_LAWMAN && n.state != NS_DEAD && lawState == LAW_WANTED) { Vec2 s = toScreen(n.pose.pos, false, in); if (in) { u.Circle(s.x, s.y, u.S(5), RGBA(0, 0, 0, 0.6f)); u.Circle(s.x, s.y, u.S(4), Blood(1)); } }
+        else if (n.state == NS_COMBAT) { Vec2 s = toScreen(n.pose.pos, false, in); if (in) u.Circle(s.x, s.y, u.S(4), Blood(0.95f)); }
         else if (n.role == ROLE_LEADER && n.state != NS_DEAD) { Vec2 s = toScreen(n.pose.pos, false, in); if (in) u.Diamond(s.x, s.y, u.S(4), Blood(0.95f)); }
     }
     for (auto& sp : spots) { Vec2 s = toScreen(sp.pos, false, in); if (in) u.Rect(s.x - u.S(3), s.y - u.S(3), u.S(6), u.S(6), Ink(0.8f)); }

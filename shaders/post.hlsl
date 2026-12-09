@@ -99,7 +99,7 @@ float4 CompositePS(FSOut i) : SV_Target
     float3 c = hdr + bloom * dp0.x + rays * dp1.w * sunColor.rgb / max(Luma(sunColor.rgb), 0.05) * 0.25;
     c *= misc.x * exp2(dp2.w);
     // night vision (Purkinje shift): dim scenes lose colour and lean blue, lamplight stays warm
-    float nightV = sunColor.w * saturate(1.0 - Luma(c) * 1.5);
+    float nightV = sunColor.w * saturate(1.0 - Luma(c) * 1.5) * (1 - Indoor(camPos.xyz));   // not under a roof full of lamps
     c = lerp(c, Luma(c) * float3(0.62, 0.86, 1.28), nightV * 0.75);
     // white balance / warmth
     c *= float3(1.0 + dp1.z * 0.06, 1.0, 1.0 - dp1.z * 0.08);
@@ -166,10 +166,9 @@ float4 TaaPS(FSOut i) : SV_Target
     // where this output pixel sits in the jittered scene image
     float2 ip = i.uv * size + float2(dp4.x, -dp4.y) - 0.5;
     int2 px = up ? min(max(int2(floor(ip + 0.5)), 0), hi) : int2(i.pos.xy);
-    float2 dd = ip - float2(px);
-    float wCur = up ? exp(-2.2 * dot(dd, dd)) : 1.0;
-    float3 m1 = 0, m2 = 0, curY = 0;
+    float3 m1 = 0, m2 = 0, curY = 0, curF = 0;
     float zBest = 1; int2 oBest = 0;
+    float wSum = 0, wMax = 0;
     [loop] for (int k = 0; k < 9; k++)
     {
         int2 o = int2(k % 3, k / 3) - 1;
@@ -177,11 +176,16 @@ float4 TaaPS(FSOut i) : SV_Target
         float3 c = ToYCoCg(TmFwd(tA.Load(int3(q, 0)).rgb));
         if (k == 4) curY = c;
         m1 += c; m2 += c * c;
+        // jitter-aware reconstruction filter: each scene sample weighted by its distance (in scene
+        // pixels) from this output pixel's true position, a tight Gaussian ~ Blackman-Harris
+        float2 dq = float2(q) - ip;
+        float w = exp(-2.9 * dot(dq, dq));
+        curF += c * w; wSum += w; wMax = max(wMax, w);
         float z = tB.Load(int3(q, 0)).r;
         if (z < zBest) { zBest = z; oBest = o; }
     }
-    // smooth (bilinear, jitter-corrected) estimate for pixels with no usable history
-    float3 curB = up ? ToYCoCg(TmFwd(tA.SampleLevel(sClamp, (ip + 0.5) / size, 0).rgb)) : curY;
+    curF /= max(wSum, 1e-4);
+    float3 curB = up ? curF : curY;
     float zc = tB.Load(int3(px, 0)).r;
     float vzc = ViewZ(zc);
     m1 /= 9; m2 /= 9;
@@ -209,16 +213,19 @@ float4 TaaPS(FSOut i) : SV_Target
             float rel = abs(hz - expect) / max(expect, 0.3);
             float ok = saturate(1.0 - (rel - 0.03) * 10.0);
             // variance clipping toward the neighbourhood mean
-            float3 e = sd * (up ? 1.25 : 1.0) + 1e-4;
+            float3 e = sd * 1.0 + 1e-4;
             float3 v = h - m1;
             float3 a = abs(v / e);
             float ma = max(a.x, max(a.y, a.z));
             if (ma > 1) h = m1 + v / ma;
             if (up)
             {
-                // only a scene sample that landed close to this output pixel adds new detail
-                float3 hh = lerp(curB, h, ok);
-                res = lerp(hh, curY, 0.12 * wCur * ok);
+                // new detail comes in where a scene sample landed close to this pixel; the faster the
+                // image moves the less the history is trusted (characters carry no motion vectors)
+                float speed = length((puv - i.uv) * osize);
+                float alpha = clamp(0.06 + 0.12 * wMax, 0.06, 0.2);
+                alpha = lerp(alpha, 0.45, saturate(speed / 24.0));
+                res = lerp(lerp(curF, h, ok), curF, alpha);
             }
             else res = lerp(curY, h, 0.9 * ok);
         }

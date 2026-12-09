@@ -1,5 +1,6 @@
 // World generation: town, camps, homesteads, vistas, vegetation, map.
 #include "World.h"
+#include "Interiors.h"
 #include "Renderer.h"
 
 void World::Generate(u32 s, const std::function<void(float, const char*)>& progress) {
@@ -42,23 +43,61 @@ void World::PlaceTown(Rng& rng) {
     Vec3 A(cosf(townYaw), 0, -sinf(townYaw)), N(sinf(townYaw), 0, cosf(townYaw));
     Vec3 c = townCenter;
     auto at = [&](float along, float side) { Vec3 p = c + A * along + N * side; p.y = Height(p.x, p.z); return p; };
-    auto building = [&](int mesh, float along, int sideSign, float w, float d, float h) {
+    // grass must not grow through floors: mark the footprint as bare ground in the biome map
+    auto clearGround = [&](const Vec3& p, float yaw, float hw, float hd) {
+        float c = cosf(yaw), sn = sinf(yaw), cell = kWorldSize / kBiomeRes;
+        float r = sqrtf(hw * hw + hd * hd) + cell;
+        for (float z = p.z - r; z <= p.z + r; z += cell * 0.5f)
+            for (float x = p.x - r; x <= p.x + r; x += cell * 0.5f) {
+                float dx = x - p.x, dz = z - p.z, lx = dx * c - dz * sn, lz = dx * sn + dz * c;
+                if (fabsf(lx) > hw || fabsf(lz) > hd) continue;
+                int bx = (int)((x + kWorldSize * 0.5f) / cell), bz = (int)((z + kWorldSize * 0.5f) / cell);
+                if (bx < 0 || bz < 0 || bx >= kBiomeRes || bz >= kBiomeRes) continue;
+                biome[(size_t)bz * kBiomeRes + bx] |= 0xFFu << 24;
+            }
+    };
+    auto building = [&](int mesh, float along, int sideSign, float w, float d, float h, int interior) {
         float off = 9.0f + 2.8f + d * 0.5f;
         Vec3 p = at(along, sideSign * off);
         Vec2 face = Vec2(-N.x * sideSign, -N.z * sideSign);
         Prop pr; pr.mesh = mesh; pr.pos = p; pr.yaw = FaceYaw(face); pr.kind = PK_BUILDING; pr.material = mesh == m.stable ? MAT_WOOD : MAT_BUILDING;
         pr.box = Vec2(w * 0.5f + 0.2f, d * 0.5f + 0.2f); pr.height = h + 2; pr.drawDist = 2600; pr.bound = std::max(w, d) * 0.8f + h;
+        if (!interior) { AddProp(pr); return p; }
+        // walk-in: the shell is drawn by the building mesh, collision comes from walls and furniture
+        pr.box = Vec2(0, 0); pr.collide = 0;
         AddProp(pr);
+        Interior in; in.pos = p; in.yaw = pr.yaw; in.w = w; in.d = d; in.h = h; in.fz = -d * 0.5f - 0.2f; in.type = interior;
+        in.prop = (int)props.size() - 1;
+        const InteriorLayout L = GetInteriorLayout(interior, w, d, h);
+        in.ceil = L.ceil;
+        interiors.push_back(in);
+        float c = cosf(pr.yaw), sn = sinf(pr.yaw);
+        auto collider = [&](float lx, float lz, float yawL, float hx, float hz, float height) {
+            Prop q; q.mesh = -1; q.kind = PK_BUILDING; q.yaw = pr.yaw + yawL; q.box = Vec2(hx, hz); q.height = height; q.bound = std::max(hx, hz);
+            q.pos = Vec3(p.x + lx * c + lz * sn, p.y, p.z - lx * sn + lz * c); q.drawDist = 0;
+            AddProp(q);
+        };
+        const float t = kWallT, fz = in.fz, fi = -d * 0.5f + t;
+        collider(0, d * 0.5f - t * 0.5f, 0, w * 0.5f, t * 0.5f, h + 2);
+        collider(-w * 0.5f + t * 0.5f, 0, 0, t * 0.5f, d * 0.5f, h + 2);
+        collider(w * 0.5f - t * 0.5f, 0, 0, t * 0.5f, d * 0.5f, h + 2);
+        float x0 = -w * 0.5f - 0.1f, x1 = -kDoorHalf;
+        collider((x0 + x1) * 0.5f, (fz + fi) * 0.5f, 0, (x1 - x0) * 0.5f, (fi - fz) * 0.5f, h + 4);
+        collider(-(x0 + x1) * 0.5f, (fz + fi) * 0.5f, 0, (x1 - x0) * 0.5f, (fi - fz) * 0.5f, h + 4);
+        for (const Furn& f : L.furn)
+            if (FurnSolid(f.k)) collider(f.x, f.z, f.yaw, f.sx + 0.04f, f.sz + 0.04f, kFloorY + std::min(f.h, 2.6f));
+        clearGround(p, pr.yaw, w * 0.5f + 4.0f, d * 0.5f + 4.0f);
         return p;
     };
-    struct B { int mesh; float along; int side; float w, d, h; };
+    struct B { int mesh; float along; int side; float w, d, h; int interior; };
     B list[] = {
-        {m.hotel, -92, 1, 11, 14, 8}, {m.store, -66, 1, 9, 12, 5}, {m.bank, -44, 1, 9, 11, 5}, {m.saloon, -16, 1, 12, 16, 8},
-        {m.house[0], 10, 1, 7, 6, 4}, {m.store, 32, 1, 9, 12, 5}, {m.house[1], 58, 1, 9, 7, 4},
-        {m.house[1], -90, -1, 9, 7, 4}, {m.sheriff, -64, -1, 8, 10, 5}, {m.stable, -38, -1, 13, 7, 4}, {m.hotel, -10, -1, 11, 14, 8},
-        {m.house[0], 16, -1, 7, 6, 4}, {m.bank, 38, -1, 9, 11, 5}, {m.barn, 70, -1, 12, 16, 9},
+        {m.hotel, -92, 1, 11, 14, 8, INT_HOTEL}, {m.store, -66, 1, 9, 12, 5, INT_STORE}, {m.bank, -44, 1, 9, 11, 5, INT_BANK}, {m.saloon, -16, 1, 12, 16, 8, INT_SALOON},
+        {m.house[0], 10, 1, 7, 6, 4, 0}, {m.store, 32, 1, 9, 12, 5, INT_STORE}, {m.house[1], 58, 1, 9, 7, 4, 0},
+        {m.house[1], -90, -1, 9, 7, 4, 0}, {m.sheriff, -64, -1, 8, 10, 5, INT_SHERIFF}, {m.stable, -38, -1, 13, 7, 4, 0}, {m.hotel, -10, -1, 11, 14, 8, INT_HOTEL},
+        {m.house[0], 16, -1, 7, 6, 4, 0}, {m.bank, 38, -1, 9, 11, 5, INT_BANK}, {m.barn, 70, -1, 12, 16, 9, 0},
     };
-    for (auto& b : list) building(b.mesh, b.along, b.side, b.w, b.d, b.h);
+    interiors.clear();
+    for (auto& b : list) building(b.mesh, b.along, b.side, b.w, b.d, b.h, b.interior);
     // church at the east end, facing back down the street
     {
         Vec3 p = at(132, 0);

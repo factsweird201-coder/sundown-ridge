@@ -26,7 +26,54 @@ cbuffer Frame : register(b0)
     float4 lightPos[16];    // xyz pos, w radius
     float4 lightCol[16];    // rgb colour*intensity, w unused
     float4 lightInfo;       // x count
+    float4 indoorA;         // walk-in building: centre xz, cos/sin yaw
+    float4 indoorB;         // half extents xz (inner walls), floor y, ceiling y (x <= 0: none)
+    float4 indoorC;         // x: front window offset from the centre line
 };
+
+// 0 outdoors .. 1 inside the walk-in building the camera/player is in (switching within the wall's thickness)
+float Indoor(float3 P)
+{
+    // branchless on purpose: an early return here broke the WGSL translation of the skinned shader
+    float2 d = P.xz - indoorA.xy;
+    float2 l = float2(d.x * indoorA.z - d.y * indoorA.w, d.x * indoorA.w + d.y * indoorA.z);
+    float2 e = indoorB.xy - abs(l);
+    float k = saturate((min(e.x, e.y) + 0.11) * 12.0);   // 1 on the inner wall faces, 0 by the outer ones (0.14 m out)
+    return k * step(indoorB.z - 0.3, P.y) * step(P.y, indoorB.w + 0.2) * step(1e-4, indoorB.x);
+}
+
+// Sun indoors: the shadow map is too coarse for thin walls and ceilings, so inside the building the sun
+// only gets in where its ray leaves through the doorway (where the map still decides: porch roof, people)
+// or a side window (the glass would block the map, so these are taken as clear).
+float IndoorSun(float3 P, float shadow)
+{
+    float ind = Indoor(P);
+    if (ind <= 0) return shadow;
+    float c = indoorA.z, s = indoorA.w;
+    float2 d = P.xz - indoorA.xy;
+    float2 l = float2(d.x * c - d.y * s, d.x * s + d.y * c);
+    float3 L = sunDir.xyz;
+    float2 Ll = float2(L.x * c - L.z * s, L.x * s + L.z * c);
+    float y = P.y - indoorB.z;                           // height above the foundation base
+    float open = 0;
+    if (Ll.y < -1e-3)                                    // through the front wall: the doorway
+    {
+        float t = (-indoorB.y - l.y) / Ll.y;
+        float x = l.x + Ll.x * t, yy = y + L.y * t;
+        float door = step(abs(x), 0.68) * step(0.3, yy) * step(yy, 2.55);
+        open = max(open, door * shadow);
+    }
+    if (abs(Ll.x) > 1e-3)                                // through a side wall: two windows each side
+    {
+        float wx = Ll.x > 0 ? indoorB.x : -indoorB.x;
+        float t = (wx - l.x) / Ll.x;
+        float z = l.y + Ll.y * t, yy = y + L.y * t;
+        float q = (indoorB.y + 0.14) * 0.5;
+        float win = (step(abs(z - q), 0.48) + step(abs(z + q), 0.48)) * step(1.28, yy) * step(yy, 2.57);
+        open = max(open, saturate(win) * 0.9);
+    }
+    return lerp(shadow, open, ind);
+}
 
 cbuffer Draw : register(b1)
 {
@@ -328,6 +375,9 @@ float3 PointLights(float3 P, float3 N, float3 albedo)
         if (dist < r)
         {
             float att = saturate(1 - dist / r); att *= att;
+            // w: 0 anywhere, 1 only inside the walk-in building, 2 only outside it (walls cast no light shadows)
+            float zone = lightCol[i].w;
+            if (zone > 0.5) { float ind = Indoor(P); att *= zone < 1.5 ? ind : 1 - ind; }
             sum += lightCol[i].rgb * att * saturate(dot(N, d / dist) * 0.8 + 0.2);
         }
     }
@@ -373,6 +423,7 @@ float GGX_D(float ndh, float a) { float a2 = a * a; float d = ndh * ndh * (a2 - 
 float SmithV(float ndl, float ndv, float a) { float k = a * 0.5; return 0.25 / ((ndl * (1 - k) + k) * (ndv * (1 - k) + k) + 1e-5); }
 float3 ShadePBR(Surf s, float3 P, float shadow)
 {
+    shadow = IndoorSun(P, shadow);
     float3 L = sunDir.xyz;
     float3 V = normalize(camPos.xyz - P);
     float3 N = s.N;
@@ -404,6 +455,12 @@ float3 ShadePBR(Surf s, float3 P, float shadow)
     float horizon = saturate(1 + dot(R, N) * 1.2); horizon *= horizon;
     float3 specAmb = env * Fa * s.ao * s.specOcc * horizon * (1 - s.rough * 0.7);
     float3 moon = moonDir.w * float3(0.55, 0.65, 1.0) * saturate(dot(N, moonDir.xyz)) * s.albedo;
+    // indoors the sky is only seen through the door and windows: the roof's shadow handles the sun,
+    // the hemisphere light and sky reflections drop to a dim bounce
+    float ind = Indoor(P);
+    amb *= lerp(1.0, 0.16 + 0.1 * (1 - sunColor.w), ind);
+    specAmb *= lerp(1.0, 0.12, ind);
+    moon *= 1 - ind;
     float3 c = direct + amb + specAmb + moon;
     c += PointLights(P, N, s.albedo);
     return c;

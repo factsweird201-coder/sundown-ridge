@@ -1,6 +1,7 @@
 // The living frontier: outlaw camps and ambushes, townsfolk, wildlife herds,
 // birds of prey, particles (fire, smoke, dust, rain, fireflies) and ambience.
 #include "Game.h"
+#include "Interiors.h"
 
 static float GameHours(const Environment& e) { return e.day * 24.0f + e.timeOfDay; }
 static float Sm01(float x) { x = Saturate(x); return x * x * (3 - 2 * x); }
@@ -8,11 +9,23 @@ static float Sm01(float x) { x = Saturate(x); return x * x * (3 - 2 * x); }
 // ------------------------------------------------------------------ setup
 void Game::SetupWorldState() {
     spots.clear();
-    spots.push_back({TownPoint(-66, 10.6f), SHOP_STORE, "Enter the general store"});
-    spots.push_back({TownPoint(32, 10.6f), SHOP_STORE, "Enter the gunsmith"});
-    spots.push_back({TownPoint(-16, 10.6f), SHOP_SALOON, "Enter the saloon"});
-    spots.push_back({TownPoint(-92, 10.6f), SHOP_HOTEL, "Enter the hotel"});
-    spots.push_back({TownPoint(-10, -10.6f), SHOP_HOTEL, "Enter the boarding house"});
+    // shops are served at their counters, inside
+    auto counter = [&](Vec3 door) {
+        int best = -1; float bd = 20;
+        for (size_t i = 0; i < g_world.interiors.size(); i++) {
+            float d = DistanceXZ(g_world.interiors[i].pos, door);
+            if (d < bd) { bd = d; best = (int)i; }
+        }
+        if (best < 0) return door;
+        const Interior& in = g_world.interiors[best];
+        InteriorLayout L = GetInteriorLayout(in.type, in.w, in.d, in.h);
+        return g_world.InteriorPoint(best, L.counter.x, L.counter.y);
+    };
+    spots.push_back({counter(TownPoint(-66, 10.6f)), SHOP_STORE, "Buy from the storekeeper"});
+    spots.push_back({counter(TownPoint(32, 10.6f)), SHOP_STORE, "Talk to the gunsmith"});
+    spots.push_back({counter(TownPoint(-16, 10.6f)), SHOP_SALOON, "Order at the bar"});
+    spots.push_back({counter(TownPoint(-92, 10.6f)), SHOP_HOTEL, "Ask the clerk for a room"});
+    spots.push_back({counter(TownPoint(-10, -10.6f)), SHOP_HOTEL, "Ask for a room at the boarding house"});
     spots.push_back({TownPoint(-64, -8.2f), SHOP_BOARD, "Read the bounty board"});
     spots.push_back({TownPoint(-38, -10.6f), SHOP_STABLE, "Visit the livery"});
     lampProps.clear(); campfireProps.clear();
@@ -113,6 +126,32 @@ void Game::SpawnTownsfolk() {
         n.say = greet[i % 8];
         n.pose.yaw = r.Range(0, TAU);
         npcs.push_back(n);
+    }
+    // the people who work inside: bartender, storekeepers, teller, clerk, deputy, and a few regulars
+    static const char* jobLines[6][3] = {
+        {"Help you find somethin'?", "Fresh coffee and cartridges in this week.", "Cash only, friend."},
+        {"What'll it be?", "Whiskey's two bits. Don't start nothin'.", "You look like you could use a drink."},
+        {"Deal you in next hand?", "Mind your business, stranger.", "*hic* Evenin'."},
+        {"Need a room? Clean sheets.", "Sign the ledger, if you please.", "Bath's extra."},
+        {"Your money's safe with us.", "Next, please.", "Mind the line."},
+        {"Sheriff's out back. What d'you need?", "Keep your iron holstered in town.", "Got a cell with your name on it if you cause trouble."},
+    };
+    for (size_t bi = 0; bi < g_world.interiors.size(); bi++) {
+        const Interior& in = g_world.interiors[bi];
+        InteriorLayout L = GetInteriorLayout(in.type, in.w, in.d, in.h);
+        for (size_t k = 0; k < L.staff.size(); k++) {
+            const StaffPost& sp = L.staff[k];
+            Npc n; n.role = sp.job == 5 ? ROLE_SHERIFF : ROLE_TOWN; n.state = NS_IDLE; n.staff = true;
+            n.outfit = RandomOutfit(r, n.role);
+            if (sp.job == 5) n.name = "Deputy";
+            n.pose.pos = g_world.InteriorPoint((int)bi, sp.x, sp.z);
+            n.home = n.pose.pos; n.target = n.pose.pos;
+            n.homeYaw = n.pose.yaw = WrapAngle(in.yaw + sp.yaw);
+            n.sitting = n.postSit = sp.sit; n.pose.sitting = sp.sit;
+            n.hp = 60; n.maxHp = 60;
+            n.say = jobLines[std::min(sp.job, 5)][r.Int(0, 2)];
+            npcs.push_back(n);
+        }
     }
     Npc s; s.role = ROLE_SHERIFF; s.state = NS_IDLE; s.name = "Sheriff Abel Cole"; s.story = 1;
     s.outfit = RandomOutfit(r, ROLE_SHERIFF);
@@ -356,7 +395,7 @@ void Game::MoveGround(Vec3& pos, const Vec3& vel, float dt, float radius) {
     if (step > 1e-4f && (h1 - h0) / step > 1.3f) np = pos;   // too steep
     g_world.Collide(np, radius);
     pos.x = np.x; pos.z = np.z;
-    pos.y = std::max(g_world.Height(pos.x, pos.z), kWaterLevel - 1.1f);
+    pos.y = std::max(g_world.FloorHeight(pos.x, pos.z), kWaterLevel - 1.1f);
 }
 
 void Game::UpdateOutlaw(Npc& n, float dt, float dist) {
@@ -457,6 +496,7 @@ void Game::UpdateOutlaw(Npc& n, float dt, float dist) {
 
 void Game::UpdateTownsfolk(Npc& n, float dt, float dist) {
     n.pose.weapon = 0;
+    bool pinned = false;   // staff at their post (may be inside a sofa or behind a counter: no collision push)
     float speedWant = 0;
     Vec3 moveTo = n.pose.pos;
     n.waveT = std::max(0.0f, n.waveT - dt);
@@ -473,6 +513,11 @@ void Game::UpdateTownsfolk(Npc& n, float dt, float dist) {
         if (n.timer < 0) { n.state = NS_WANDER; n.target = n.home; }
     } else if (n.role == ROLE_SHERIFF) {
         if (DistanceXZ(n.pose.pos, n.home) > 1) { moveTo = n.home; speedWant = 1.4f; }
+    } else if (n.staff) {
+        // at the post: walk back after a scare, then settle (sit again if it was a chair)
+        float off = DistanceXZ(n.pose.pos, n.home);
+        if (off > 0.25f) { moveTo = n.home; speedWant = off > 3 ? 1.6f : 0.9f; n.sitting = false; }
+        else { n.pose.pos.x = n.home.x; n.pose.pos.z = n.home.z; n.vel = Vec3(); pinned = true; }
     } else {
         n.timer -= dt;
         if (n.timer < 0) {
@@ -492,9 +537,14 @@ void Game::UpdateTownsfolk(Npc& n, float dt, float dist) {
     float len = Length(to);
     Vec3 wantVel = len > 0.2f ? to / len * speedWant : Vec3();
     n.vel = Approach(n.vel, wantVel, 5, dt);
-    MoveGround(n.pose.pos, n.vel, dt, 0.35f);
+    if (pinned) n.pose.pos.y = g_world.FloorHeight(n.pose.pos.x, n.pose.pos.z);
+    else MoveGround(n.pose.pos, n.vel, dt, 0.35f);
     float faceYaw = n.pose.yaw;
-    if (n.sayT > 0 && dist < 10) faceYaw = atan2f(pl.pos.x - n.pose.pos.x, pl.pos.z - n.pose.pos.z);
+    bool settled = n.staff && n.state != NS_FLEE && DistanceXZ(n.pose.pos, n.home) <= 0.25f;
+    if (n.staff) n.sitting = settled && n.postSit;
+    n.pose.sitting = n.sitting;
+    if (n.sayT > 0 && dist < 10 && !(settled && n.sitting)) faceYaw = atan2f(pl.pos.x - n.pose.pos.x, pl.pos.z - n.pose.pos.z);
+    else if (settled) faceYaw = n.homeYaw;
     else if (Length(n.vel) > 0.3f) faceYaw = atan2f(n.vel.x, n.vel.z);
     n.pose.yaw += WrapAngle(faceYaw - n.pose.yaw) * Saturate(dt * 5);
     n.pose.wave = Approach(n.pose.wave, (n.sayT > 2.2f && dist < 10) ? 1.0f : 0.0f, 6, dt);
@@ -509,6 +559,7 @@ void Game::UpdateNpcs(float dt) {
         n.sayT = std::max(0.0f, n.sayT - dt);
         n.pose.recoil = std::max(0.0f, n.pose.recoil - dt * 5);
         if (n.story) UpdateStoryNpc(n, dt, dist);
+        else if (n.role == ROLE_LAWMAN) UpdateLawman(n, dt, dist);
         else if (n.role == ROLE_TOWN || n.role == ROLE_SHERIFF) UpdateTownsfolk(n, dt, dist);
         else UpdateOutlaw(n, dt, dist);
         float sp = Length(Vec3(n.vel.x, 0, n.vel.z));
@@ -875,6 +926,10 @@ void Game::DrawActors() {
         float d = Distance(n.pose.pos, cp);
         n.hits.clear();
         if (d > 420) continue;
+        if (n.hasHorse) {
+            Mat4 frame = g_chars.DrawQuadruped(r, SP_HORSE, n.horsePose, n.horseLook, 0, nullptr, Distance(n.horsePose.pos, cp), false);
+            if (n.mounted) { g_chars.DrawHuman(r, n.pose, n.outfit, n.flash, d < 360 ? &n.hits : nullptr, d, &frame); continue; }
+        }
         g_chars.DrawHuman(r, n.pose, n.outfit, n.flash, d < 360 ? &n.hits : nullptr, d);
     }
     for (auto& a : animals) {
@@ -899,7 +954,7 @@ void Game::DrawActors() {
         }
     }
     // lights: lamps and windows at night, campfires, transient flashes
-    struct L { Vec3 p; float r; Vec3 c; float d; };
+    struct L { Vec3 p; float r; Vec3 c; float d; int zone = 0; };
     std::vector<L> ls;
     for (auto& t : tempLights) ls.push_back({t.pos, t.radius, t.color, 0});
     for (int idx : campfireProps) {
@@ -916,11 +971,49 @@ void Game::DrawActors() {
             if (d > 220) continue;
             // lantern pools: wide, warm and bright against the darker moonlit grade
             float fl = 0.93f + 0.07f * sinf(realTime * 9.0f + idx * 1.7f) * sinf(realTime * 4.1f + idx);
-            ls.push_back({pr.world.TransformPoint(Vec3(0, 2.55f, 0.55f)), 15, Vec3(5.4f, 2.9f, 0.95f) * fl * Saturate((env.night - 0.25f) * 3), d});
+            ls.push_back({pr.world.TransformPoint(Vec3(0, 2.55f, 0.55f)), 15, Vec3(5.4f, 2.9f, 0.95f) * fl * Saturate((env.night - 0.25f) * 3), d, 2});
+        }
+    }
+    // the walk-in building the camera or player is in (or the nearest one, so its doorway reads as a dark room)
+    int act = g_world.InteriorAt(cp, 0.2f);
+    if (act < 0) act = g_world.InteriorAt(pl.pos, 0.2f);
+    if (act < 0) {
+        float best = 30;
+        for (size_t i = 0; i < g_world.interiors.size(); i++) {
+            float d = Distance(g_world.interiors[i].pos, cp) - g_world.interiors[i].d * 0.5f;
+            if (d < best) { best = d; act = (int)i; }
+        }
+    }
+    activeInterior = act;
+    {   // the eye opens up indoors by day (and settles a little under lamplight at night)
+        bool camIn = g_world.InteriorAt(cp, 0.0f) >= 0;
+        float want = camIn ? Lerp(2.4f, 0.8f, Saturate(env.night)) : 1.0f;
+        static float lastT = 0; float rdt = Clamp(realTime - lastT, 0.0f, 0.1f); lastT = realTime;
+        r.exposureMul += (want - r.exposureMul) * Saturate(rdt * 2.2f);
+    }
+    r.indoorB = Vec4(0, 0, 0, 0);
+    if (act >= 0) {
+        const Interior& in = g_world.interiors[act];
+        r.indoorA = Vec4(in.pos.x, in.pos.z, cosf(in.yaw), sinf(in.yaw));
+        r.indoorB = Vec4(in.w * 0.5f - kWallT, in.d * 0.5f - kWallT, in.pos.y, in.pos.y + in.ceil + 0.1f);
+        const InteriorLayout L = GetInteriorLayout(in.type, in.w, in.d, in.h);
+        int k = 0;
+        for (const Furn& f : L.furn) {
+            if (f.k == F_LAMP) {
+                float fl = 0.95f + 0.05f * sinf(realTime * 8.3f + k * 2.1f) * sinf(realTime * 5.2f + k);
+                Vec3 p = g_world.InteriorPoint(act, f.x, f.z); p.y = in.pos.y + in.ceil - 0.95f;
+                ls.push_back({p, 8.5f, Vec3(1.8f, 0.92f, 0.34f) * fl, -1.0f - k, 1});
+                k++;
+            } else if (f.k == F_STOVE) {
+                float fl = 0.8f + 0.2f * sinf(realTime * 11 + k) * sinf(realTime * 6.7f);
+                Vec3 p = g_world.InteriorPoint(act, f.x, f.z); p.y = in.pos.y + kFloorY + 0.4f;
+                Vec3 fw = Vec3(sinf(in.yaw + f.yaw), 0, cosf(in.yaw + f.yaw));
+                ls.push_back({p - fw * 0.5f, 3.0f, Vec3(0.9f, 0.34f, 0.08f) * fl, -0.5f, 1});
+            }
         }
     }
     std::sort(ls.begin(), ls.end(), [](const L& a, const L& b) { return a.d < b.d; });
-    for (size_t i = 0; i < ls.size() && i < 16; i++) r.AddLight(ls[i].p, ls[i].r, ls[i].c);
+    for (size_t i = 0; i < ls.size() && i < 16; i++) r.AddLight(ls[i].p, ls[i].r, ls[i].c, ls[i].zone);
 }
 
 void Game::DrawParticles() {

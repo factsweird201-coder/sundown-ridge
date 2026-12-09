@@ -1,5 +1,6 @@
 // Terrain generation, queries, collision and prop drawing.
 #include "World.h"
+#include "Interiors.h"
 #include "Renderer.h"
 #include <thread>
 
@@ -515,4 +516,41 @@ void World::DrawProps(Renderer& r, const Camera& cam, float treeDist) {
                 r.Draw(mesh, p.world, o);
             }
         }
+}
+
+// ------------------------------------------------------------------ interiors
+Vec2 World::InteriorLocal(int i, const Vec3& p) const {
+    const Interior& in = interiors[i];
+    float c = cosf(in.yaw), s = sinf(in.yaw), dx = p.x - in.pos.x, dz = p.z - in.pos.z;
+    return Vec2(dx * c - dz * s, dx * s + dz * c);
+}
+
+Vec3 World::InteriorPoint(int i, float lx, float lz) const {
+    const Interior& in = interiors[i];
+    float c = cosf(in.yaw), s = sinf(in.yaw);
+    return Vec3(in.pos.x + lx * c + lz * s, in.pos.y + kFloorY, in.pos.z - lx * s + lz * c);
+}
+
+int World::InteriorAt(const Vec3& p, float margin) const {
+    for (size_t i = 0; i < interiors.size(); i++) {
+        const Interior& in = interiors[i];
+        if (fabsf(p.x - in.pos.x) > in.d + 4 || fabsf(p.z - in.pos.z) > in.d + 4) continue;
+        if (p.y < in.pos.y - 1.0f || p.y > in.pos.y + in.ceil + 0.5f) continue;
+        Vec2 l = InteriorLocal((int)i, p);
+        if (fabsf(l.x) < in.w * 0.5f - kWallT + margin && fabsf(l.y) < in.d * 0.5f - kWallT + margin) return (int)i;
+    }
+    return -1;
+}
+
+float World::FloorHeight(float x, float z) const {
+    float g = Height(x, z);
+    for (size_t i = 0; i < interiors.size(); i++) {
+        const Interior& in = interiors[i];
+        if (fabsf(x - in.pos.x) > in.d + 5 || fabsf(z - in.pos.z) > in.d + 5) continue;
+        Vec2 l = InteriorLocal((int)i, Vec3(x, 0, z));
+        float hw = in.w * 0.5f, hd = in.d * 0.5f;
+        if (fabsf(l.x) < hw && l.y > in.fz && l.y < hd) return std::max(g, in.pos.y + kFloorY);                 // floor and doorway
+        if (fabsf(l.x) < hw + 0.3f && l.y > in.fz - 2.8f && l.y <= in.fz) return std::max(g, in.pos.y + 0.35f);  // porch deck
+    }
+    return g;
 }

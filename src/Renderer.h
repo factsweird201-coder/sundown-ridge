@@ -139,7 +139,7 @@ public:
     void SetWorld(World* w);        // uploads height/biome textures
     void BeginFrame(const Camera& cam, const Environment& env);
     void Draw(int mesh, const Mat4& world, const DrawOpts& o = DrawOpts());
-    void AddLight(const Vec3& pos, float radius, const Vec3& color);
+    void AddLight(const Vec3& pos, float radius, const Vec3& color, int zone = 0);
     // skinned characters: palette = one world matrix per bone (row-vector convention, bind pose -> world)
     int LoadSkinModel(const char* path);
     int SkinModelCount() const { return (int)skinModels.size(); }
@@ -149,6 +149,9 @@ public:
     void AddParticle(const ParticleGPU& p, bool additive);
     void Render();
     void RequestScreenshot() { screenshotRequested = true; }
+    Vec4 indoorA, indoorB;   // set by the game each frame (indoorB.x <= 0: none)
+    Vec4 indoorC;            // x: building half width incl. walls, y: front window offset
+    float exposureMul = 1;   // eye adaptation on top of the sky-driven exposure (indoors)
     float dynScale = 1.0f;   // dynamic-resolution factor on top of settings.renderScale (browser build)
     void AfterPresent();            // writes a pending screenshot
     void RenderUiOnly(const Vec3& clear);   // loading screens: clear + UI batch only

@@ -1,6 +1,7 @@
 // Core gameplay: states, player, horse, camera, gunplay, interactions, shops, saving.
 #include "Game.h"
 #include "Ui.h"
+#include "Interiors.h"
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 #include <cstring>
@@ -59,6 +60,7 @@ void Game::Init() {
 
 void Game::NewGame() {
     pl = Player();
+    lawState = LAW_CLEAN; lawBounty = 0; lawPending = 0; lawRecogT = 0;
     pl.outfit.coat = Vec3(0.24f, 0.16f, 0.1f); pl.outfit.shirt = Vec3(0.72f, 0.66f, 0.55f); pl.outfit.pants = Vec3(0.2f, 0.19f, 0.22f);
     pl.outfit.hat = Vec3(0.18f, 0.13f, 0.09f); pl.outfit.skin = Vec3(0.36f, 0.22f, 0.15f); pl.outfit.beard = true;
     pl.outfit.bandana = Vec3(0.55f, 0.12f, 0.08f);
@@ -206,6 +208,7 @@ bool Game::SaveGame() {
     fprintf(f, "active %d\n", activeBounty);
     fprintf(f, "waypoint %d %.1f %.1f\n", hasWaypoint, waypoint.x, waypoint.z);
     fprintf(f, "story %d %d %d\n", chapter, dialogT > 0 ? stage : stage, storyPelts);
+    fprintf(f, "law %d\n", lawBounty);
     fclose(f);
     PersistFile("save.txt");
     hasSave = true;
@@ -246,6 +249,7 @@ bool Game::LoadGame() {
         } else if (k == "active") sscanf(rest, "%d", &activeBounty);
         else if (k == "waypoint") { int h; sscanf(rest, "%d %f %f", &h, &waypoint.x, &waypoint.z); hasWaypoint = h; }
         else if (k == "story") sscanf(rest, "%d %d %d", &chapter, &stage, &storyPelts);
+        else if (k == "law") sscanf(rest, "%d", &lawBounty);
     }
     fclose(f);
     pl.pos.y = g_world.Height(pl.pos.x, pl.pos.z);
@@ -365,6 +369,7 @@ void Game::UpdatePlay(float dt, float realDt) {
     UpdateHorse(dt);
     UpdateCombat(dt, realDt);
     UpdateNpcs(dt);
+    if (state == GS_PLAY) UpdateLaw(dt);
     UpdateAnimals(dt);
     UpdateBirds(dt);
     UpdateSpawning(dt);
@@ -471,7 +476,7 @@ void Game::UpdatePlayer(float dt, float realDt) {
     pl.pos.z = Clamp(pl.pos.z, -kPlayHalf - 250, kPlayHalf + 250);
     g_world.Collide(pl.pos, 0.35f);
     // vertical
-    float ground = g_world.Height(pl.pos.x, pl.pos.z);
+    float ground = g_world.FloorHeight(pl.pos.x, pl.pos.z);
     if (pl.swimming) {
         float target = kWaterLevel - 1.3f;
         pl.pos.y = Approach(pl.pos.y, target, 6, dt);
@@ -614,7 +619,7 @@ void Game::UpdateHorse(float dt) {
         shake = 0.5f;
     }
     a.pose.pos.x = np.x; a.pose.pos.z = np.z;
-    float ground = g_world.Height(np.x, np.z);
+    float ground = g_world.FloorHeight(np.x, np.z);
     a.pose.pos.y = swimming ? Approach(a.pose.pos.y, kWaterLevel - 1.25f, 5, dt) : Approach(a.pose.pos.y, ground, 25, dt);
     // pitch to the slope, roll into turns
     float hf = g_world.Height(np.x + dir.x * 1.2f, np.z + dir.z * 1.2f), hb = g_world.Height(np.x - dir.x * 1.2f, np.z - dir.z * 1.2f);
@@ -665,7 +670,7 @@ void Game::UpdateCamera(float realDt) {
             if (a < best && g_world.LineOfSight(cam.pos, t)) { best = a; aYaw = ey; aPitch = ep; assistW = 1 - a / cone; }
         };
         for (auto& n : npcs)
-            if (n.state != NS_DEAD && (n.role == ROLE_OUTLAW || n.role == ROLE_LEADER)) consider(n.pose.pos + Vec3(0, n.pose.sitting ? 0.85f : 1.3f, 0));
+            if (n.state != NS_DEAD && (n.role == ROLE_OUTLAW || n.role == ROLE_LEADER || (n.role == ROLE_LAWMAN && lawState == LAW_WANTED))) consider(n.pose.pos + Vec3(0, n.pose.sitting ? 0.85f : 1.3f, 0));
         for (auto& a : animals)
             if (a.state != AS_DEAD && !a.hits.empty()) consider(a.hits[0].c);
     }
@@ -699,9 +704,17 @@ void Game::UpdateCamera(float realDt) {
     if (g_world.Raycast(pivot, back, maxD + 0.4f, t)) maxD = std::min(maxD, t - 0.4f);
     float tp = g_world.RaycastProps(pivot, back, maxD + 0.3f, nullptr);
     if (tp < maxD + 0.3f) maxD = std::min(maxD, tp - 0.3f);
+    // indoors: pull the camera in and keep it under the ceiling
+    int inside = g_world.InteriorAt(pl.pos, 0.3f);
+    if (inside >= 0 && !pl.mounted) maxD = std::min(maxD, 2.3f);
     maxD = std::max(0.4f, maxD);
     Vec3 pos = pivot + back * maxD;
     pos.y = std::max(pos.y, g_world.Height(pos.x, pos.z) + 0.35f);
+    if (inside >= 0) {
+        const Interior& in = g_world.interiors[inside];
+        pos.y = std::min(pos.y, in.pos.y + in.ceil - 0.3f);
+        pos.y = std::max(pos.y, in.pos.y + kFloorY + 0.4f);
+    }
     if (shake > 0) {
         shake = std::max(0.0f, shake - realDt * 2.5f);
         pos += Vec3(g_rng.Range(-1, 1), g_rng.Range(-1, 1), g_rng.Range(-1, 1)) * shake * 0.06f;
@@ -934,13 +947,12 @@ void Game::FirePlayerWeapon() {
         g_audio.Play3D(SFX_HIT, hit, 0.6f);
         if (n.hp <= 0) {
             KillNpc(n, dir);
-            if (n.role == ROLE_OUTLAW || n.role == ROLE_LEADER) { killMarker = 0.5f; pl.kills++; pl.steady = std::min(100.0f, pl.steady + 12); if (hitPart == 1) Notify("Headshot", "", 1.5f); }
+            if (n.role == ROLE_OUTLAW || n.role == ROLE_LEADER || n.role == ROLE_LAWMAN) { killMarker = 0.5f; pl.kills++; pl.steady = std::min(100.0f, pl.steady + 12); if (hitPart == 1) Notify("Headshot", "", 1.5f); }
         }
-        if (n.role == ROLE_TOWN || n.role == ROLE_SHERIFF) {
-            int fine = std::min(pl.money, n.state == NS_DEAD ? 25 : 10);
-            pl.money -= fine;
-            Notify(n.state == NS_DEAD ? "Murder" : "Assault", Format("Witnesses saw everything. The sheriff fines you $%d.", fine), 4);
-            for (auto& o : npcs) if (o.role == ROLE_TOWN && o.state != NS_DEAD && Distance(o.pose.pos, hit) < 80) { o.state = NS_FLEE; o.timer = 10; }
+        if (n.role == ROLE_TOWN || n.role == ROLE_SHERIFF || n.role == ROLE_LAWMAN) {
+            // no fines: a crime is only a crime if someone saw it (Law.cpp)
+            Crime(n, n.state == NS_DEAD);
+            if (n.role == ROLE_LAWMAN && n.state != NS_DEAD && !n.mounted) n.state = NS_COMBAT;
         } else if (n.state != NS_DEAD) {
             if (n.camp >= 0) AlertCamp(n.camp, pl.pos);
             n.state = NS_COMBAT;
@@ -1011,6 +1023,7 @@ void Game::KillPlayer() {
 }
 
 void Game::Respawn() {
+    LawOnDeath();
     int lost = pl.money / 10;
     pl.money -= lost;
     pl.health = 100; pl.stamina = 100; pl.healthCore = 60; pl.hurtT = 0;
@@ -1048,6 +1061,16 @@ void Game::UpdateInteractions() {
         if (hasWaypoint) prompt2 = cinematic ? "[V] Normal camera" : "[V] Cinematic ride to waypoint";
     } else {
         for (size_t i = 0; i < spots.size(); i++) offer(DistanceXZ(p, spots[i].pos), 3.2f, 2, (int)i, std::string("[E] ") + spots[i].name);
+        if (lawBounty > 0 && lawState == LAW_CLEAN) {
+            std::string t = Format("[E] Pay your $%d bounty", lawBounty);
+            offer(DistanceXZ(p, TownPoint(-64, -8.2f)) - 0.4f, 3.2f, 11, -1, t);
+            for (size_t i = 0; i < g_world.interiors.size(); i++)
+                if (g_world.interiors[i].type == INT_SHERIFF) {
+                    const Interior& in = g_world.interiors[i];
+                    InteriorLayout L = GetInteriorLayout(in.type, in.w, in.d, in.h);
+                    offer(DistanceXZ(p, g_world.InteriorPoint((int)i, L.counter.x, L.counter.y)), 2.6f, 11, -1, t);
+                }
+        }
         for (size_t i = 0; i < npcs.size(); i++) {
             const Npc& n = npcs[i];
             if (n.state == NS_DEAD && !n.looted && n.role != ROLE_TOWN && n.role != ROLE_SHERIFF)
@@ -1078,6 +1101,7 @@ void Game::UpdateInteractions() {
         break;
     }
     case 2: OpenShop(spots[promptTarget].kind); break;
+    case 11: PayBounty(); break;
     case 3: {
         Npc& n = npcs[promptTarget];
         n.looted = true;

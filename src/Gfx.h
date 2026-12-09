@@ -191,8 +191,11 @@ private:
     u32 srvInc = 0, rtvInc = 0, dsvInc = 0;
     u32 srvCount = 1, rtvCount = 0, dsvCount = 0;   // srv slot 0 = null descriptor
     std::vector<u32> srvFree, rtvFree, dsvFree;
-    static constexpr u32 kSrvCpu = 1024, kSrvGpuPerFrame = 8192, kRtv = 128, kDsv = 32;
+    static constexpr u32 kSrvCpu = 1024, kSrvGpuPerFrame = 32768, kRtv = 128, kDsv = 32;
     u32 gpuRingUsed = 0;
+    // tables already copied this frame (most draws bind one of a few identical sets): reuse them
+    struct TableCache { u32 s[kTableSize]; D3D12_GPU_DESCRIPTOR_HANDLE h; };
+    TableCache tableCache[16]; u32 tableCacheN = 0, tableCacheNext = 0; bool ringWarned = false;
 
     std::vector<D3D12_RESOURCE_BARRIER> pending;
 

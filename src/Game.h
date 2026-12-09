@@ -11,7 +11,7 @@ enum GameState { GS_LOADING, GS_TITLE, GS_PLAY, GS_PHOTO, GS_DEAD };
 enum Screen { SCR_NONE, SCR_PAUSE, SCR_SETTINGS, SCR_CONTROLS, SCR_MAP, SCR_SHOP, SCR_TITLE_MENU };
 enum ShopKind { SHOP_STORE, SHOP_SALOON, SHOP_HOTEL, SHOP_BOARD, SHOP_STABLE };
 
-enum NpcRole { ROLE_OUTLAW, ROLE_LEADER, ROLE_TOWN, ROLE_SHERIFF };
+enum NpcRole { ROLE_OUTLAW, ROLE_LEADER, ROLE_TOWN, ROLE_SHERIFF, ROLE_LAWMAN };
 enum NpcState { NS_IDLE, NS_WANDER, NS_ALERT, NS_COMBAT, NS_FLEE, NS_DEAD };
 
 struct Npc {
@@ -24,6 +24,12 @@ struct Npc {
     float accuracy = 0.35f, reloadT = 0, losTimer = 0, sayT = 0, waveT = 0, prevYaw = 0;
     int camp = -1, ammo = 6, bounty = -1;
     bool looted = false, seesPlayer = false, sitting = false, talking = false;
+    bool staff = false, postSit = false;   // works inside a building: stays at its post (home), facing homeYaw, seated if postSit
+    float homeYaw = 0;
+    bool witness = false;    // saw a crime and is running to tell the law (Law.cpp)
+    bool hasHorse = false, mounted = false;   // lawmen ride in, then fight on foot beside the horse
+    QuadPose horsePose; HorseLook horseLook;
+    float lostT = 0;         // lawman: time since the player was last seen
     int story = 0;   // story character id (Story.cpp), 0 = none
     std::string name, say;
     std::vector<HitSphere> hits;
@@ -171,6 +177,24 @@ public:
     struct Spot { Vec3 pos; ShopKind kind; const char* name; };
     std::vector<Spot> spots;
     std::vector<int> lampProps, campfireProps;
+    int activeInterior = -1;   // walk-in building lit as indoors this frame
+    // the law (Law.cpp): witnesses, a wanted search, a bounty that sticks to your name
+    enum LawState { LAW_CLEAN, LAW_WITNESSED, LAW_WANTED };
+    LawState lawState = LAW_CLEAN;
+    int lawBounty = 0, lawPending = 0, lawWave = 0;
+    std::string lawCrime;
+    Vec3 lawCenter;
+    float lawRadius = 0, lawUnseenT = 0, lawSpawnT = 0, lawWitnessT = 0, lawIntimidT = 0, lawRecogT = 0, lawFlashT = 0;
+    bool lawSeen = false;
+    void Crime(Npc& victim, bool killed);
+    void StartWanted(const std::string& why);
+    void EndWanted(bool escaped);
+    void SpawnLawmen(int count);
+    void UpdateLaw(float dt);
+    void UpdateLawman(Npc& n, float dt, float dist);
+    void LawOnDeath();
+    void PayBounty();
+    void DrawLawHud();
     float combatT = 0;   // time since last combat
     float ambushTimer = 240, wolfTimer = 0, spawnTimer = 0, birdTimer = 0, thunderT = 30;
     int greetCooldown = 0;

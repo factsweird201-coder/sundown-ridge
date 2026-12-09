@@ -168,7 +168,7 @@ void Gfx::BeginFrame() {
         }
     }
     f.uploadOffset = 0;
-    gpuRingUsed = 0;
+    gpuRingUsed = 0; tableCacheN = 0; tableCacheNext = 0;
     HRCHECK(f.alloc->Reset());
     HRCHECK(cl->Reset(f.alloc, nullptr));
     ID3D12DescriptorHeap* heaps[] = {srvGpuHeap};
@@ -225,16 +225,28 @@ u32 Gfx::AllocSrvSlot() {
 }
 
 D3D12_GPU_DESCRIPTOR_HANDLE Gfx::BindTable(const u32* slots, u32 count) {
-    if (gpuRingUsed + kTableSize > kSrvGpuPerFrame) Fatal("Descriptor ring overflow");
-    u32 base = frameIndex * kSrvGpuPerFrame + gpuRingUsed;
+    u32 res[kTableSize];
     for (u32 i = 0; i < kTableSize; i++) {
         u32 s = i < count ? slots[i] : (i >= 8 ? tableTail[i - 8] : kInvalid);
-        if (s == kInvalid) s = 0;
+        res[i] = s == kInvalid ? 0 : s;
+    }
+    for (u32 c = 0; c < tableCacheN; c++)
+        if (memcmp(tableCache[c].s, res, sizeof res) == 0) return tableCache[c].h;
+    if (gpuRingUsed + kTableSize > kSrvGpuPerFrame) {
+        // never crash the game over this: draw with the last table (a glitch at worst) and say so once
+        if (!ringWarned) { LOG("Descriptor ring full (%u tables this frame)", gpuRingUsed / kTableSize); ringWarned = true; }
+        gpuRingUsed = kSrvGpuPerFrame - kTableSize;
+    }
+    u32 base = frameIndex * kSrvGpuPerFrame + gpuRingUsed;
+    for (u32 i = 0; i < kTableSize; i++) {
         D3D12_CPU_DESCRIPTOR_HANDLE dst{srvGpuCpuStart.ptr + (SIZE_T)(base + i) * srvInc};
-        dev->CopyDescriptorsSimple(1, dst, SrvCpu(s), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        dev->CopyDescriptorsSimple(1, dst, SrvCpu(res[i]), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     }
     gpuRingUsed += kTableSize;
-    return {srvGpuStart.ptr + (u64)base * srvInc};
+    D3D12_GPU_DESCRIPTOR_HANDLE h{srvGpuStart.ptr + (u64)base * srvInc};
+    TableCache& tc = tableCache[tableCacheNext]; tableCacheNext = (tableCacheNext + 1) % 16; tableCacheN = std::min(tableCacheN + 1, 16u);
+    memcpy(tc.s, res, sizeof res); tc.h = h;
+    return h;
 }
 
 void Gfx::WriteUploadBufferSrv(u32 slot, const UploadAlloc& a, u32 numFloat4) {

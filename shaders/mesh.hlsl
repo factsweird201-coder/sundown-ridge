@@ -616,6 +616,26 @@ float4 MeshPS(VOut i, bool front : SV_IsFrontFace) : SV_Target
         else                               // glass: sky reflection by day, warm glow at night
         {
             float grime = NoiseP(uv * 2.0);
+            if (va > 0.968 && va < 0.99)   // a window seen from inside: the bright day beyond, net-curtained
+            {
+                s.albedo = 0.02; s.rough = 0.1; s.f0 = 0.04;
+                float curtain = 0.75 + 0.25 * NoiseP(float2(uv.x * 6.0, uv.y * 0.4));
+                extra = (skyAmbient.rgb * 1.3 + groundAmbient.rgb * 0.9 + sunColor.rgb * 0.08) * curtain * (0.85 + 0.3 * grime);
+                extra += float3(1.0, 0.75, 0.45) * 0.05 * sunColor.w;
+                nightLit = 0;
+                s.N = BumpN(s.N, P, 0);
+                return float4(ApplyFog(ShadePBR(s, P, 1) + extra, P), 1);
+            }
+            if (va < 0.968)                // interior lamp glass / stove embers: always lit
+            {
+                s.albedo = albedo * 0.2; s.rough = 0.5;
+                extra = albedo * 0.6;
+                nightLit = 0;
+                s.N = BumpN(s.N, P, 0);
+                float shadowL = 1;
+                float3 cl = ShadePBR(s, P, shadowL) + extra;
+                return float4(ApplyFog(cl, P), 1);
+            }
             s.albedo = albedo * 0.05;
             s.rough = 0.06 + 0.15 * grime; s.f0 = 0.05;
             float lit = Luma(albedo) > 0.15 ? 1.0 : 0.0;

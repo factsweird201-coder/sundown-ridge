@@ -1,6 +1,7 @@
 // SUNDOWN RIDGE - entry point and frame loop.
 #include "Game.h"
 #include "Ui.h"
+#include "Interiors.h"
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 #else
@@ -110,6 +111,66 @@ static void Tour(float t, float prevT) {
     if (at(64.5f)) shot("dialogue player");
     if (at(65)) { G.dialogIdx = G.dialog.size() - 1; G.dialogT = 99; }
     if (at(67.5f)) shot("chapter card");
+    // walk-in interiors (and one look at a doorway from the street)
+    auto inside = [&](int type, float lx, float lz, float lyaw, float tod, float pitch) {
+        for (size_t i = 0; i < g_world.interiors.size(); i++) {
+            const Interior& b = g_world.interiors[i];
+            if (b.type != type) continue;
+            G.cardT = -1; G.screen = SCR_NONE; G.env.timeOfDay = tod;
+            place(g_world.InteriorPoint((int)i, lx, lz), b.yaw + lyaw, false);
+            G.horse.a.pose.pos = g_world.InteriorPoint((int)i, 2.5f, -b.d * 0.5f - 7.0f);
+            G.camPitch = pitch;
+            break;
+        }
+    };
+    if (at(70)) inside(INT_SALOON, -1.0f, -5.4f, 0.35f, 14.0f, -0.08f);
+    if (at(72.5f)) shot("saloon");
+    if (at(73)) inside(INT_STORE, -1.6f, -3.6f, 0.45f, 11.0f, -0.08f);
+    if (at(75.5f)) shot("general store");
+    if (at(76)) inside(INT_SHERIFF, 1.6f, -3.4f, -0.2f, 15.0f, -0.08f);
+    if (at(78.5f)) shot("sheriff's office");
+    if (at(79)) inside(INT_BANK, -1.5f, -3.6f, 0.25f, 12.0f, -0.08f);
+    if (at(81.5f)) shot("bank");
+    if (at(82)) inside(INT_HOTEL, -0.5f, -4.4f, 0.3f, 17.5f, -0.08f);
+    if (at(84.5f)) shot("hotel lobby");
+    if (at(85)) inside(INT_SALOON, -3.0f, -5.0f, 0.9f, 21.5f, -0.06f);
+    if (at(87.5f)) shot("saloon at night");
+    if (at(88)) inside(INT_SALOON, 0.6f, -13.5f, 0.0f, 16.5f, 0.02f);
+    if (at(90.5f)) shot("saloon doors from the street");
+    // the law: a murder in the street, a witness, the report, lawmen riding in, paying it off
+    if (at(92)) {
+        G.env.timeOfDay = 15.0f;
+        Npc* v = nullptr; Npc* w = nullptr;
+        for (auto& n : G.npcs) if (n.role == ROLE_TOWN && !n.staff && !n.story && n.state != NS_DEAD) { if (!v) v = &n; else if (!w) { w = &n; break; } }
+        if (v && w) {
+            Vec3 street = G.TownPoint(-30, 0); street.y = g_world.Height(street.x, street.z);
+            Vec3 along = Normalize(G.TownPoint(1, 0) - G.TownPoint(0, 0));
+            v->pose.pos = street + along * 6.0f; v->state = NS_IDLE; v->vel = Vec3();
+            w->pose.pos = street + along * 14.0f + Vec3(along.z, 0, -along.x) * 3.0f; w->state = NS_IDLE; w->vel = Vec3();
+            place(street - along * 2.0f, atan2f(along.x, along.z) + 0.15f, false);
+            Vec3 dir = Normalize(v->pose.pos - G.pl.pos);
+            G.KillNpc(*v, dir); G.Crime(*v, true);
+        }
+    }
+    if (at(93.8f)) shot("witnessed");
+    if (at(94.5f)) G.lawWitnessT = 0.01f;
+    if (at(95)) G.lawSpawnT = 0.01f;
+    if (at(96.5f)) shot("wanted");
+    if (at(97)) {
+        int k = 0;
+        for (auto& n : G.npcs) {
+            if (n.role != ROLE_LAWMAN || !n.mounted) continue;
+            Vec3 f = YawToDir(G.pl.yaw), sd(f.z, 0, -f.x);
+            Vec3 p = G.pl.pos + f * (34.0f + k * 5.0f) + sd * ((k - 1) * 4.0f);
+            p.y = g_world.Height(p.x, p.z);
+            n.horsePose.pos = p; n.pose.pos = p; n.horsePose.yaw = G.pl.yaw + PI + (k - 1) * 0.15f; n.horsePose.speed = 6;
+            k++;
+        }
+    }
+    if (at(98.2f)) shot("lawmen riding in");
+    if (at(99)) { G.EndWanted(true); G.npcs.erase(std::remove_if(G.npcs.begin(), G.npcs.end(), [](const Npc& n) { return n.role == ROLE_LAWMAN; }), G.npcs.end()); }
+    if (at(100)) inside(INT_SHERIFF, -1.4f, -2.45f, 0.0f, 15.0f, -0.12f);
+    if (at(102)) shot("pay the bounty");
 }
 
 // Model viewer for testing (--models): poses people and animals in the main street
@@ -368,7 +429,7 @@ static bool RunFrame() {
         }
         if (jumpAt > 5 && prev < 5 && autoT >= 5) { autoT = jumpAt - 1.0f; prev = autoT - 0.01f; }
         Tour(autoT, prev);
-        if (autoT > 68) return false;
+        if (autoT > 103) return false;
     }
     if (models) {
         float prev = autoT;

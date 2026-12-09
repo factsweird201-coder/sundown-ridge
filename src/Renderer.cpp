@@ -9,6 +9,8 @@ struct FrameConstants {
     Vec4 cascadeSplits, camPos, sunDir, sunColor, skyAmbient, groundAmbient, fogParams, screen, worldInfo, moonDir, windInfo, misc, camFwd;
     Vec4 lightPos[16], lightCol[16];
     Vec4 lightInfo;
+    Vec4 indoorA, indoorB;   // walk-in building around the camera/player: centre xz, cos/sin yaw | half extents, floor y, ceiling y
+    Vec4 indoorC;            // x: window offset on the front wall
 };
 
 // ------------------------------------------------------------------ camera
@@ -653,9 +655,9 @@ void Renderer::Draw(int mesh, const Mat4& w, const DrawOpts& o) {
     stats_instances++;
 }
 
-void Renderer::AddLight(const Vec3& pos, float radius, const Vec3& color) {
+void Renderer::AddLight(const Vec3& pos, float radius, const Vec3& color, int zone) {
     lights.push_back(Vec4(pos, radius));
-    lights.push_back(Vec4(color, 0));
+    lights.push_back(Vec4(color, (float)zone));
 }
 
 void Renderer::AddParticle(const ParticleGPU& p, bool additive) { (additive ? partAdd : partAlpha).push_back(p); }
@@ -758,7 +760,7 @@ void Renderer::WriteFrameCB(void* dst, const Mat4& vp, const Mat4& ivp, const Ve
     f.worldInfo = Vec4(kWorldSize, 1.0f / kWorldSize, kWaterLevel, kWorldSize / kHeightRes);
     f.moonDir = Vec4(env.moonDir, env.moonIntensity);
     f.windInfo = Vec4(env.windDir.x, env.windDir.y, env.windPhase, env.gust);
-    f.misc = Vec4(env.exposure, env.cloudScroll, env.rain, reflectFlag);
+    f.misc = Vec4(env.exposure * exposureMul, env.cloudScroll, env.rain, reflectFlag);
     f.camFwd = Vec4(cam.fwd, tanf(cam.fov * 0.5f));
     // nearest lights
     int n = (int)lights.size() / 2;
@@ -768,6 +770,7 @@ void Renderer::WriteFrameCB(void* dst, const Mat4& vp, const Mat4& ivp, const Ve
     int cnt = std::min(n, 16);
     for (int i = 0; i < cnt; i++) { f.lightPos[i] = lights[order[i].second * 2]; f.lightCol[i] = lights[order[i].second * 2 + 1]; }
     f.lightInfo = Vec4((float)cnt, matTexA.srv != kInvalid ? 1.0f : 0.0f, settings.volumetricClouds ? 1.0f : 0.0f, cloudHistory ? 1.0f : 0.0f);
+    f.indoorA = indoorA; f.indoorB = indoorB; f.indoorC = indoorC;
 }
 
 void Renderer::DrawTerrain(const std::vector<Vec4>& patches, bool shadow) {

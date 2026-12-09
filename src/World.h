@@ -40,6 +40,9 @@ struct Place {
 
 struct RoadSegment { Vec2 a, b; };
 
+// a walk-in building (layout in Interiors.h); pos = foundation base centre, yaw as its prop
+struct Interior { Vec3 pos; float yaw = 0, w = 0, d = 0, h = 0, fz = 0, ceil = 3.6f; int type = 0, prop = -1; };
+
 class World {
 public:
     void Generate(u32 seed, const std::function<void(float, const char*)>& progress);
@@ -57,6 +60,13 @@ public:
     void DrawProps(Renderer& r, const Camera& cam, float treeDist);
     void BuildMeshes(Renderer& r);           // registers prop meshes
     const Place* NearestPlace(const Vec3& p, int type, float maxDist) const;
+    // walkable height: terrain, or a building's floor / porch deck
+    float FloorHeight(float x, float z) const;
+    // index of the interior whose walls contain p (margin grows the box), or -1
+    int InteriorAt(const Vec3& p, float margin = 0) const;
+    Vec2 InteriorLocal(int i, const Vec3& p) const;           // world -> building-local (x, z)
+    Vec3 InteriorPoint(int i, float lx, float lz) const;      // building-local -> world, on the floor
+    std::vector<Interior> interiors;
 
     std::vector<float> height;               // kHeightRes^2
     std::vector<u32> biome;                  // kBiomeRes^2 RGBA8
