@@ -55,9 +55,19 @@
   async function fetchGz(name, size) {
     const r = await fetch('data/' + name.replace(/\//g, '_') + '.gz');
     if (!r.ok) throw new Error('missing ' + name);
-    const counted = new TransformStream({ transform(chunk, c) { got += chunk.byteLength; show(); c.enqueue(chunk); } });
-    const stream = r.body.pipeThrough(counted).pipeThrough(new DecompressionStream('gzip'));
-    return [name, new Uint8Array(await new Response(stream).arrayBuffer())];
+    const parts = [];
+    let n = 0;
+    for (const reader = r.body.getReader(); ;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      parts.push(value); n += value.byteLength;
+      got += Math.min(value.byteLength, Math.max(0, size - (n - value.byteLength))); show();
+    }
+    let blob = new Blob(parts);
+    const head = new Uint8Array(await blob.slice(0, 2).arrayBuffer());
+    // some hosts already undo the gzip (Content-Encoding); only unpack when the bytes are still gzip
+    if (head[0] === 0x1f && head[1] === 0x8b) blob = await new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).blob();
+    return [name, new Uint8Array(await blob.arrayBuffer())];
   }
   const assets = fetch('data/files.txt').then(r => r.text()).then(t => {
     const list = t.trim().split('\n').map(l => l.trim().split(' ')).filter(x => x.length === 2);
