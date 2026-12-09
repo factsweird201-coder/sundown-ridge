@@ -292,7 +292,7 @@ void Renderer::Init() {
         for (int b = 0; b < blades; b++) {
             float ang = rng.Range(0, TAU), r = rng.Range(0.0f, 0.24f) * (b < 3 ? 0.4f : 1.0f);
             Vec3 base(cosf(ang) * r, 0, sinf(ang) * r);
-            float h = flower ? rng.Range(0.62f, 0.72f) : rng.Range(0.3f, 0.9f) * (b < 3 ? 1.1f : 1.0f);
+            float h = flower ? rng.Range(0.70f, 0.76f) : rng.Range(0.3f, 0.9f) * (b < 3 ? 1.1f : 1.0f);
             float w = flower ? 0.016f : rng.Range(0.014f, 0.026f);
             float face = rng.Range(0, TAU);
             Vec3 side(cosf(face) * w, 0, sinf(face) * w);
@@ -316,19 +316,35 @@ void Renderer::Init() {
                 is.insert(is.end(), {a, c, d, a, d, bb});
             }
             if (flower) {
-                // little blossom: a crossed pair of quads at the top (y >= 0.7 => coloured)
-                Vec3 top = base + lean + Vec3(0, h, 0);
+                // little blossom: a star of petals facing up and tilted toward the light, plus a small
+                // upright petal pair so it still reads from the side (y >= 0.7 => coloured)
+                Vec3 top = base + lean + Vec3(0, std::max(h, 0.7f) + 0.02f, 0);
+                float tilt = rng.Range(-0.35f, 0.35f);
+                Vec3 nUp = Normalize(Vec3(sinf(tilt) * cosf(face), 1, sinf(tilt) * sinf(face)));
+                Vec3 tA = Normalize(Cross(nUp, Vec3(0, 0, 1))), tB = Cross(nUp, tA);
+                u32 c0 = (u32)vs.size();
+                vs.push_back({top + nUp * 0.012f, nUp, PackColor(bc, 1)});
+                const int P = 5;
+                float pr = rng.Range(0.032f, 0.05f);
+                for (int k = 0; k < P * 2; k++) {
+                    float a = face + k * PI / P;
+                    float rr = (k & 1) ? pr * 0.35f : pr;
+                    vs.push_back({top + (tA * cosf(a) + tB * sinf(a)) * rr, nUp, PackColor(bc, 1)});
+                }
+                for (int k = 0; k < P * 2; k++) {
+                    u32 a = c0 + 1 + k, b2 = c0 + 1 + (k + 1) % (P * 2);
+                    is.insert(is.end(), {c0, a, b2, c0, b2, a});
+                }
                 for (int q = 0; q < 2; q++) {
                     float fa = face + q * PI * 0.5f;
-                    Vec3 sd(cosf(fa) * 0.06f, 0, sinf(fa) * 0.06f);
+                    Vec3 sd(cosf(fa) * pr * 0.7f, 0, sinf(fa) * pr * 0.7f);
                     u32 s0 = (u32)vs.size();
                     Vec3 n = Normalize(Cross(sd, Vec3(0, 1, 0)));
-                    float lift = std::max(0.0f, 0.7f - h);
-                    vs.push_back({top - sd + Vec3(0, lift + 0.01f, 0), n, PackColor(bc, 1)});
-                    vs.push_back({top + sd + Vec3(0, lift + 0.03f, 0), n, PackColor(bc, 1)});
-                    vs.push_back({top + sd + Vec3(0, lift + 0.12f, 0), n, PackColor(bc, 1)});
-                    vs.push_back({top - sd + Vec3(0, lift + 0.12f, 0), n, PackColor(bc, 1)});
-                    is.insert(is.end(), {s0, s0 + 3, s0 + 2, s0, s0 + 2, s0 + 1});
+                    vs.push_back({top + Vec3(0, -0.015f, 0), n, PackColor(bc, 1)});
+                    vs.push_back({top + sd + Vec3(0, 0.012f, 0), n, PackColor(bc, 1)});
+                    vs.push_back({top + Vec3(0, 0.03f, 0), n, PackColor(bc, 1)});
+                    vs.push_back({top - sd + Vec3(0, 0.012f, 0), n, PackColor(bc, 1)});
+                    is.insert(is.end(), {s0, s0 + 1, s0 + 2, s0, s0 + 2, s0 + 3, s0, s0 + 2, s0 + 1, s0, s0 + 3, s0 + 2});
                 }
             }
         }
@@ -769,6 +785,17 @@ void Renderer::DrawTerrain(const std::vector<Vec4>& patches, bool shadow) {
     stats_draws++;
 }
 
+// SR_SKIP=bits (native debugging): 1 water, 2 particles, 4 grass
+static int DebugSkip() {
+#ifdef __EMSCRIPTEN__
+    return 0;
+#else
+    static int v = -1;
+    if (v < 0) { const char* e = getenv("SR_SKIP"); v = e ? atoi(e) : 0; }
+    return v;
+#endif
+}
+
 void Renderer::DrawMeshes(int pass, int cascade) {
     if (!vbAll.size) return;
     auto* cl = g_gfx.cl;
@@ -959,7 +986,7 @@ void Renderer::Render() {
         g.Timestamp("meshes");
 
         // grass + flowers
-        if (settings.grassDensity > 0 && world) {
+        if (settings.grassDensity > 0 && world && !(DebugSkip() & 4)) {
             int N = settings.grassDensity == 1 ? 110 : (settings.grassDensity == 2 ? 150 : 200);
             float cell = 0.62f;
             float fadeEnd = N * cell * 0.5f, fadeStart = fadeEnd * 0.6f;
@@ -1036,7 +1063,7 @@ void Renderer::Render() {
         g.Timestamp("clouds");
 
         // water
-        if (world) {
+        if (world && !(DebugSkip() & 1)) {
             Vec4 dp[1] = {Vec4(doRefl ? 1.0f : 0.0f, 0, 0, 0)};
             UploadAlloc a = g.Upload(64, 256); memcpy(a.cpu, dp, sizeof dp);
             cl->SetGraphicsRootConstantBufferView(1, a.gpu);
@@ -1065,8 +1092,7 @@ void Renderer::Render() {
         std::sort(partAlpha.begin(), partAlpha.end(), [&](const ParticleGPU& a, const ParticleGPU& b) {
             return LengthSq(a.posSize.xyz() - cp) > LengthSq(b.posSize.xyz() - cp);
         });
-        drawParts(partAlpha, psoPartAlpha);
-        drawParts(partAdd, psoPartAdd);
+        if (!(DebugSkip() & 2)) { drawParts(partAlpha, psoPartAlpha); drawParts(partAdd, psoPartAdd); }
     }
     g.Timestamp("particles");
     g.Transition(hdr, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);

@@ -260,11 +260,19 @@ float ShadowCascade(float3 P, float4x4 m, float idx, float bias)
     float u = (uv.x + idx) / 3.0;
     float texel = cascadeSplits.w;
     float z = c.z - bias;
-    float s = tShadow.SampleCmpLevelZero(sShadow, float2(u, uv.y), z) * 0.36;
-    s += tShadow.SampleCmpLevelZero(sShadow, float2(u + texel, uv.y + texel * 3.0 * 0.5), z) * 0.16;
-    s += tShadow.SampleCmpLevelZero(sShadow, float2(u - texel, uv.y - texel * 3.0 * 0.5), z) * 0.16;
-    s += tShadow.SampleCmpLevelZero(sShadow, float2(u + texel, uv.y - texel * 3.0 * 0.5), z) * 0.16;
-    s += tShadow.SampleCmpLevelZero(sShadow, float2(u - texel, uv.y + texel * 3.0 * 0.5), z) * 0.16;
+    // rotated-disc PCF: the kernel turns per pixel (TAA resolves the noise), so far cascades get soft
+    // penumbrae instead of the square texel blocks that showed on trees and cliffs
+    float ang = Hash12(P.xz * 7.31 + P.y * 3.7) * 6.2831853;
+    float cs = cos(ang), sn = sin(ang);
+    float rad = 1.3 + idx * 0.6;
+    float s = tShadow.SampleCmpLevelZero(sShadow, float2(u, uv.y), z) * 0.2;
+    [unroll] for (int k = 0; k < 5; k++)
+    {
+        float a = k * 1.2566371;
+        float2 o = float2(cos(a), sin(a)) * (k & 1 ? rad : rad * 0.55);
+        o = float2(o.x * cs - o.y * sn, o.x * sn + o.y * cs) * texel;
+        s += tShadow.SampleCmpLevelZero(sShadow, float2(u + o.x, uv.y + o.y * 3.0), z) * 0.16;
+    }
     return s;
 }
 float SunShadow(float3 P, float3 N)

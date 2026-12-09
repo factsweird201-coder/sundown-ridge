@@ -88,6 +88,10 @@ float3 TerrainAlbedo(float3 P, float3 N, float4 bio, float dist, out float rockW
     float macro = FbmTexP(P.xz / 260.0 + 3.7), macro2 = FbmTexP(P.xz / 75.0 + 9.1);
     grass = lerp(grass, prairie * float3(1.12, 1.0, 0.82), saturate(macro * 1.8 - 0.75) * 0.7);
     grass *= 0.82 + 0.3 * macro2;
+    // mid-scale clumping (replaces the tiled scan detail in the middle distance)
+    float clump = FbmTexP(P.xz / 21.0 + 1.3);
+    grass *= 0.86 + 0.28 * clump;
+    grass = lerp(grass, grass * float3(1.1, 1.0, 0.78), saturate(clump * 2.0 - 1.1));
     float3 floorF = lerp(float3(0.13, 0.12, 0.07), float3(0.20, 0.16, 0.09), n2);            // needles / forest floor
     grass = lerp(grass, floorF, saturate(forest * 1.3 - 0.2));
     float3 sand = lerp(float3(0.62, 0.42, 0.27), float3(0.70, 0.52, 0.34), n2);              // desert sand
@@ -298,7 +302,7 @@ float4 TerrainPS(VOut i) : SV_Target
         float fade = saturate(1.0 - (dist - 1400.0) / 1200.0);
         // the tiling scan repeats visibly across distant slopes: its contrast falls off with distance
         // on soil (rock keeps its texture, it reads as structure rather than a grid)
-        float tileFade = lerp(saturate(1.0 - (dist - 50.0) / 500.0) * 0.6 + 0.4, 1.0, rockW);
+        float tileFade = lerp(lerp(1.0, 0.12, saturate((dist - 35.0) / 240.0)), 1.0, rockW);
         float3 ratio = lerp(1.0, clamp(g.alb, 0.0, 3.0), fade * tileFade);
         // keep the rock and snow scans' own colours, tint the soil toward the biome palette
         albedo *= ratio;

@@ -82,6 +82,16 @@ static void Tour(float t, float prevT) {
     if (at(50)) shot("town at night");
     if (at(51)) in.key[VK_ESCAPE] = true;
     if (at(52.5f)) shot("pause");
+    if (at(53.2f) && G.screen == SCR_PAUSE) in.key[VK_ESCAPE] = true;
+    if (at(54)) {   // aspen woods in the western foothills, afternoon light
+        Rng saved = g_rng; g_rng = Rng(4242);   // same spot every run
+        Vec3 p = g_game.RandomLandPoint(Vec3(-1650, 0, 150), 0, 120);
+        g_rng = saved;
+        G.env.timeOfDay = 16.2f;
+        place(p, 2.2f, false);
+        G.camPitch = -0.08f;
+    }
+    if (at(58)) shot("forest");
 }
 
 // Model viewer for testing (--models): poses people and animals in the main street
@@ -265,7 +275,7 @@ static bool RunFrame() {
         // finishes in minutes; the last step before each shot runs alone so the image is settled
         static int fast = EM_ASM_INT({ return location.search.indexOf('fast') >= 0 ? 1 : 0; });
         if (fast) {
-            static const float shots[] = {2, 8, 16, 22, 25.5f, 28.2f, 33, 37, 42.5f, 50, 52.5f};
+            static const float shots[] = {2, 8, 16, 22, 25.5f, 28.2f, 33, 37, 42.5f, 50, 52.5f, 58};
             int steps = 5;
             for (float st : shots) if (autoT < st && autoT + 0.6f >= st) steps = 1;
             for (int k = 0; k < steps - 1; k++) {
@@ -282,8 +292,18 @@ static bool RunFrame() {
         float prev = autoT;
         autoT += std::min(dt, 0.05f);
         if (prev < 2 && autoT >= 2) g_renderer.RequestScreenshot();   // title screen
+        // jump straight to a later stop (SR_TOUR_AT=54 natively, ?tour&at=54 in the browser)
+        static float jumpAt = -1;
+        if (jumpAt < 0) {
+#ifdef __EMSCRIPTEN__
+            jumpAt = (float)EM_ASM_DOUBLE({ var m = /[?&]at=([0-9.]+)/.exec(location.search); return m ? parseFloat(m[1]) : 0; });
+#else
+            const char* e = getenv("SR_TOUR_AT"); jumpAt = e ? (float)atof(e) : 0;
+#endif
+        }
+        if (jumpAt > 5 && prev < 5 && autoT >= 5) { autoT = jumpAt - 1.0f; prev = autoT - 0.01f; }
         Tour(autoT, prev);
-        if (autoT > 55) return false;
+        if (autoT > 59) return false;
     }
     if (models) {
         float prev = autoT;

@@ -893,7 +893,7 @@ void Game::DrawActors() {
             if (d > 220) continue;
             // lantern pools: wide, warm and bright against the darker moonlit grade
             float fl = 0.93f + 0.07f * sinf(realTime * 9.0f + idx * 1.7f) * sinf(realTime * 4.1f + idx);
-            ls.push_back({pr.world.TransformPoint(Vec3(0, 2.55f, 0.55f)), 15, Vec3(7.0f, 3.6f, 1.1f) * fl * Saturate((env.night - 0.25f) * 3), d});
+            ls.push_back({pr.world.TransformPoint(Vec3(0, 2.55f, 0.55f)), 15, Vec3(5.4f, 2.9f, 0.95f) * fl * Saturate((env.night - 0.25f) * 3), d});
         }
     }
     std::sort(ls.begin(), ls.end(), [](const L& a, const L& b) { return a.d < b.d; });

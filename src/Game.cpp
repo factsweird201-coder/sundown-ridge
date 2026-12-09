@@ -152,6 +152,8 @@ void Game::LoadSettings() {
         else if (k == "reflections") s.reflections = v != 0;
         else if (k == "godRays") s.godRays = v != 0;
         else if (k == "bloom") s.bloom = v != 0;
+        else if (k == "ao") s.ao = v != 0;
+        else if (k == "clouds") s.volumetricClouds = v != 0;
         else if (k == "fxaa") s.fxaa = v != 0;
         else if (k == "vsync") s.vsync = v != 0;
         else if (k == "treeDistance") s.treeDistance = v;

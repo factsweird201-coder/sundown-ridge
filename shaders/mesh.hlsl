@@ -35,6 +35,24 @@ float3 ToWorld(Instance I, float3 p)
     return float3(dot(I.r0, p4), dot(I.r1, p4), dot(I.r2, p4));
 }
 float3 DirToWorld(Instance I, float3 n) { return float3(dot(I.r0.xyz, n), dot(I.r1.xyz, n), dot(I.r2.xyz, n)); }
+// Foliage card lookup. The mips keep alpha-test coverage for isotropic LOD; plain isotropic LOD makes
+// edge-on cards pick a very coarse mip (big square blocks), anisotropic picks a fine one (needles thin
+// out and pines go see-through). Near-isotropic LOD, sharpened a little, keeps the coverage.
+float4 FoliageTex(float2 uv, float layer)
+{
+    float3 dim; tFoliage.GetDimensions(dim.x, dim.y, dim.z);
+    float2 dx = ddx(uv) * dim.xy, dy = ddy(uv) * dim.xy;
+    float lmax = max(dot(dx, dx), dot(dy, dy)), lmin = min(dot(dx, dx), dot(dy, dy));
+    float lod = 0.5 * log2(max(lmax, 1e-8)) - 0.75;
+    return tFoliage.SampleLevel(sClamp, float3(uv, layer), lod);
+}
+// rounds off foliage card corners so leaf clusters never show the straight edge of their quad
+float CardMask(float2 uv)
+{
+    float2 e = abs(uv * 2.0 - 1.0);
+    float r = length(e) + (tNoise.SampleLevel(sWrap, uv * 0.35 + 0.17, 0).r - 0.5) * 0.3;
+    return saturate((0.98 - r) * 5.0) * saturate((1.0 - max(e.x, e.y)) * 12.0);
+}
 
 VOut MeshVS(VIn v, Instance I)
 {
@@ -59,13 +77,6 @@ VOut MeshVS(VIn v, Instance I)
     o.prm = float4(a, I.params.yzw);
     o.lpos = v.pos;
     o.lnrm = v.nrm;
-    if (nl > 1.5 && nl < 2.6)
-    {
-        // crown normal (world space, carried in lnrm): outward from the trunk axis and tilted up, so
-        // the canopy shades as one rounded volume instead of a stack of flat cards
-        float3 crownN = float3(v.pos.x, 0.35 * length(v.pos.xz) + 0.15 * v.pos.y, v.pos.z);
-        o.lnrm = normalize(DirToWorld(I, crownN + float3(0, 1e-3, 0)));
-    }
     o.pos = mul(float4(w, 1), viewProj);
     return o;
 }
@@ -86,8 +97,10 @@ SOut MeshShadowVS(VIn v, Instance I)
 }
 void MeshShadowPS(SOut i)
 {
+    // alpha test before any other discard: derivatives after a discard are undefined on Metal/WebGPU
+    float a = FoliageTex(i.fol.xy, round(i.fol.z * 8.0)).a * CardMask(i.fol.xy);
+    if (i.fol.w > 1.5 && i.fol.w < 2.6 && a < (i.fol.z < 0.06 ? 0.36 : 0.5)) discard;
     if (i.fade < 0.999 && Hash12(i.pos.xy) > i.fade) discard;
-    if (i.fol.w > 1.5 && i.fol.w < 2.6 && tFoliage.Sample(sClamp, float3(i.fol.xy, round(i.fol.z * 8.0))).a < 0.5) discard;
 }
 
 
@@ -122,6 +135,14 @@ float Gs(float x, float w) { return exp(-(x * x) / (w * w)); }
 // 13.x face (+stubble) 14 building (vertex-alpha sub-materials) 15 eye
 float4 MeshPS(VOut i, bool front : SV_IsFrontFace) : SV_Target
 {
+    // foliage alpha test first, while the whole quad is still alive for the uv derivatives
+    bool isCard = i.fol.w > 1.5 && i.fol.w < 2.6;
+    float4 tfCard = 0;
+    if (isCard)
+    {
+        tfCard = FoliageTex(i.fol.xy, round(i.fol.z * 8.0));
+        if (tfCard.a * CardMask(i.fol.xy) < (i.fol.z < 0.06 ? 0.36 : 0.5)) discard;
+    }
     // dithered fade for LOD / distance transitions
     if (i.prm.z < 0.999 && Hash12(i.pos.xy) > i.prm.z) discard;
     float3 P = i.wpos;
@@ -146,15 +167,15 @@ float4 MeshPS(VOut i, bool front : SV_IsFrontFace) : SV_Target
     seam = lerp(seam, 0.06, saturate(bfw * 2.5));
     if (i.fol.w > 1.5 && i.fol.w < 2.6)    // alpha-tested foliage card
     {
-        float4 tf = tFoliage.Sample(sClamp, float3(i.fol.xy, round(i.fol.z * 8.0)));
-        if (tf.a < 0.5) discard;
+        float4 tf = tfCard;
+        // leaves brushing the camera dissolve instead of filling the screen with giant cards
+        float camD = length(P - camPos.xyz);
+        if (Hash12(i.pos.xy) > saturate((camD - 0.5) / 0.9)) discard;
         float cao = saturate((i.fol.w - 2.0) / 0.4);
         float3 alb = tf.rgb * i.col.rgb;
         float3 V = normalize(camPos.xyz - P);
-        // two-sided card normal blended with the crown volume normal
-        float3 Nc = front ? N : -N;
-        N = normalize(lerp(Nc, normalize(i.lnrm), 0.62));
         float shadowF = misc.w > 0.5 ? 1.0 : SunShadow(P, N);
+        shadowF = lerp(shadowF, 1.0, 0.22);   // some light always filters through the leaves
         float occl = lerp(0.35, 1.0, cao);
         float3 cf = ShadeSurface(alb, N, P, shadowF, occl, 10, 0.04, 0.45);
         // light scattered through the leaves when looking toward the sun
