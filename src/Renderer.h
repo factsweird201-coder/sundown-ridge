@@ -149,6 +149,7 @@ public:
     void AddParticle(const ParticleGPU& p, bool additive);
     void Render();
     void RequestScreenshot() { screenshotRequested = true; }
+    float dynScale = 1.0f;   // dynamic-resolution factor on top of settings.renderScale (browser build)
     void AfterPresent();            // writes a pending screenshot
     void RenderUiOnly(const Vec3& clear);   // loading screens: clear + UI batch only
 

@@ -59,6 +59,13 @@ VOut MeshVS(VIn v, Instance I)
     o.prm = float4(a, I.params.yzw);
     o.lpos = v.pos;
     o.lnrm = v.nrm;
+    if (nl > 1.5 && nl < 2.6)
+    {
+        // crown normal (world space, carried in lnrm): outward from the trunk axis and tilted up, so
+        // the canopy shades as one rounded volume instead of a stack of flat cards
+        float3 crownN = float3(v.pos.x, 0.35 * length(v.pos.xz) + 0.15 * v.pos.y, v.pos.z);
+        o.lnrm = normalize(DirToWorld(I, crownN + float3(0, 1e-3, 0)));
+    }
     o.pos = mul(float4(w, 1), viewProj);
     return o;
 }
@@ -144,6 +151,9 @@ float4 MeshPS(VOut i, bool front : SV_IsFrontFace) : SV_Target
         float cao = saturate((i.fol.w - 2.0) / 0.4);
         float3 alb = tf.rgb * i.col.rgb;
         float3 V = normalize(camPos.xyz - P);
+        // two-sided card normal blended with the crown volume normal
+        float3 Nc = front ? N : -N;
+        N = normalize(lerp(Nc, normalize(i.lnrm), 0.62));
         float shadowF = misc.w > 0.5 ? 1.0 : SunShadow(P, N);
         float occl = lerp(0.35, 1.0, cao);
         float3 cf = ShadeSurface(alb, N, P, shadowF, occl, 10, 0.04, 0.45);

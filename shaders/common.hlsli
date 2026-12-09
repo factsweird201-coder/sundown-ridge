@@ -301,7 +301,10 @@ float SunShadow(float3 P, float3 N)
 float3 Ambient(float3 N, float ao)
 {
     float up = N.y * 0.5 + 0.5;
-    return lerp(groundAmbient.rgb, skyAmbient.rgb, up) * ao;
+    // the open sky is blue, but shade also catches warm bounce from sunlit ground and haze:
+    // pull the sky term a little toward neutral so cloud shadows don't turn lilac
+    float3 sky = lerp(skyAmbient.rgb, Luma(skyAmbient.rgb) * float3(1.04, 1.0, 0.9), 0.3);
+    return lerp(groundAmbient.rgb, sky, up) * ao;
 }
 
 float3 PointLights(float3 P, float3 N, float3 albedo)

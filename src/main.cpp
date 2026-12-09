@@ -312,6 +312,26 @@ static bool RunFrame() {
     g_platform.EndFrame();
     if (tour) { auto& in = g_platform.in; in.key['E'] = in.key['W'] = in.key[VK_SHIFT] = in.key['M'] = in.key[VK_ESCAPE] = false; in.mouse[0] = in.mouse[1] = false; }
 
+#ifdef __EMSCRIPTEN__
+    // dynamic resolution: laptops range from integrated GPUs to gaming cards, so trade internal
+    // resolution for a steady frame rate. Judged over 2 s windows with hysteresis so it settles.
+    if (!tour && !models) {
+        static float winT = 0; static int winN = 0; static bool winBad = false;
+        winT += dt; winN++;
+        if (dt >= 0.099f) winBad = true;   // hidden tab / hitch: don't judge this window
+        if (winT > 2.0f) {
+            float fps = winN / winT;
+            float& ds = g_renderer.dynScale;
+            float nds = ds;
+            if (!winBad && g_game.state == GS_PLAY) {
+                if (fps < 42 && ds > 0.62f) nds = std::max(0.6f, ds - (fps < 30 ? 0.12f : 0.06f));
+                else if (fps > 57 && ds < 1.0f) nds = std::min(1.0f, ds + 0.05f);
+            }
+            if (nds != ds) { ds = nds; g_renderer.OnResize(); LOG("dynamic resolution %.2f (%.0f fps)", ds, fps); }
+            winT = 0; winN = 0; winBad = false;
+        }
+    }
+#endif
     s_fpsTimer += dt; s_fpsFrames++;
     if (s_fpsTimer > 10) {
         LOG("fps %.1f  instances %d  draws %d  npcs %zu  animals %zu  particles %zu", s_fpsFrames / s_fpsTimer, g_renderer.stats_instances,

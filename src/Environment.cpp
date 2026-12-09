@@ -102,7 +102,7 @@ void Environment::Recompute() {
     // Exposure: aim for a pleasant mid grey given the scene illuminance.
     float lum = 0.2126f * (sunColor.x * 0.35f + skyAmbient.x) + 0.7152f * (sunColor.y * 0.35f + skyAmbient.y) +
                 0.0722f * (sunColor.z * 0.35f + skyAmbient.z);
-    float target = 0.42f / std::max(lum, 0.0001f);
+    float target = 0.37f / std::max(lum, 0.0001f);
     exposure = Clamp(powf(target, 0.82f), 0.25f, Lerp(28.0f, 3.1f, Saturate(night)));   // nights stay dark so lamplight carries the scene
 }
 

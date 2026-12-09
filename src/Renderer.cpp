@@ -517,8 +517,8 @@ void Renderer::BuildPipelines() {
 
 void Renderer::CreateTargets() {
     Gfx& g = g_gfx;
-    sceneW = std::max(64u, (u32)(g.width * settings.renderScale));
-    sceneH = std::max(64u, (u32)(g.height * settings.renderScale));
+    sceneW = std::max(64u, (u32)(g.width * settings.renderScale * dynScale));
+    sceneH = std::max(64u, (u32)(g.height * settings.renderScale * dynScale));
     float black[4] = {0, 0, 0, 1};
     hdr = g.CreateRenderTarget(sceneW, sceneH, DXGI_FORMAT_R16G16B16A16_FLOAT, black);
     depth = g.CreateDepth(sceneW, sceneH, DXGI_FORMAT_D32_FLOAT, true);

@@ -109,7 +109,7 @@ float4 CompositePS(FSOut i) : SV_Target
     float3 perCh = ACES(c);
     float3 byLum = c * (ACES(lin.xxx).x / lin);
     float hiMix = saturate(ACES(lin.xxx).x * 1.3 - 0.15);       // highlights still roll off to white
-    c = lerp(byLum, perCh, 0.35 + 0.65 * hiMix * hiMix);
+    c = lerp(byLum, perCh, 0.5 + 0.5 * hiMix);
     c = saturate(c);
     c = pow(max(c, 0), 1.0 / 2.2);
     // filmic S-curve around mid grey: deeper shadows, gently compressed highlights

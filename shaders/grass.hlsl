@@ -76,8 +76,8 @@ VOut GrassVS(VIn v, uint inst : SV_InstanceID)
     o.nrm = normalize(lerp(Nt, float3(sn, 0.4, -cs), 0.35) + float3(bdir.x, 0, bdir.y) * bendA * 0.4);
 
     // colour from the same biome logic as the terrain (dry gold <-> lush green)
-    float3 dry = lerp(float3(0.50, 0.42, 0.18), float3(0.40, 0.40, 0.16), n);
-    float3 lush = lerp(float3(0.20, 0.33, 0.08), float3(0.30, 0.40, 0.12), rnd.y);
+    float3 dry = lerp(float3(0.46, 0.38, 0.18), float3(0.36, 0.35, 0.16), n);
+    float3 lush = lerp(float3(0.17, 0.27, 0.08), float3(0.25, 0.33, 0.11), rnd.y);
     float3 col = lerp(dry, lush, saturate(bio.b * 1.3));
     col *= 0.8 + 0.4 * rnd.x;
     float tip = v.col.a;

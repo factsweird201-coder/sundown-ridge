@@ -80,8 +80,8 @@ float3 TerrainAlbedo(float3 P, float3 N, float4 bio, float dist, out float rockW
     float water = worldInfo.z;
 
     // --- base ground colours
-    float3 prairie = lerp(float3(0.42, 0.36, 0.17), float3(0.30, 0.34, 0.13), n1);           // golden dry grass
-    float3 lush = lerp(float3(0.15, 0.21, 0.08), float3(0.22, 0.27, 0.11), n2);              // green meadow
+    float3 prairie = lerp(float3(0.37, 0.31, 0.16), float3(0.26, 0.28, 0.13), n1);           // golden dry grass
+    float3 lush = lerp(float3(0.12, 0.17, 0.075), float3(0.19, 0.22, 0.10), n2);             // green meadow
     float3 grass = lerp(prairie, lush, saturate(meadow * 1.2));
     // macro variation: sun-cured gold drifts and darker damp swales across the meadows, so open
     // slopes read as natural grassland instead of a flat lawn
