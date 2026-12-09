@@ -33,6 +33,17 @@ struct HumanPose {
     bool sitting = false;
     float wave = 0;                   // greeting wave 0..1
     float crouch = 0;
+    // animation extras (all 0 = off)
+    float lean = 0;                   // bank into turns (radians, + leans right)
+    float air = 0;                    // airborne tuck 0..1
+    float land = 0;                   // landing compression 0..1
+    float reload = 0;                 // reload progress 0..1 (0 = not reloading)
+    float hurt = 0, hurtSide = 1;     // flinch 0..1 and which side was hit
+    float talk = 0;                   // conversational gestures 0..1
+    float look = 0, lookPitch = 0;    // head turn toward something (relative yaw)
+    float swim = 0;                   // swimming 0..1
+    float seed = 0;                   // per-character variation
+    float deathSide = 1;              // which way the body rolls as it falls
 };
 
 struct HorseLook { Vec3 coat{0.35f, 0.20f, 0.11f}, mane{0.08f, 0.05f, 0.04f}, socks{0.85f, 0.82f, 0.75f}; bool socksOn = false; bool blaze = false; };

@@ -94,11 +94,11 @@ Measured speed: about 55–60 fps at 1600×900 under GameBridge (Wine + D3DMetal
 | C | Crouch / sneak | B |
 | E | Interact, mount, dismount, loot, skin, shop | Y |
 | H | Whistle for your horse | RB |
-| Right mouse | Aim | LT |
+| Q (hold, or tap to lock) or right mouse | Aim | LT |
 | Left mouse | Shoot | RT |
 | R | Reload | X |
 | 1 / 2 / wheel | Revolver / rifle | D-pad left/right |
-| Q (while aiming) | Steady Hand (slow time) | LB |
+| F (while aiming) | Steady Hand (slow time) | LB |
 | T | Drink a health tonic | D-pad up |
 | V (mounted) | Cinematic camera / auto-ride to waypoint | |
 | M | Map (click to set a waypoint, drag to pan, wheel to zoom) | Back |

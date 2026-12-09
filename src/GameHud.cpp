@@ -64,7 +64,7 @@ void Game::DrawHud() {
         else if (screen == SCR_CONTROLS) DrawControls();
         else if (screen == SCR_MAP) DrawMap();
         else if (screen == SCR_SHOP) DrawShop();
-        if (screen != SCR_MAP) DrawNotes();
+        if (screen != SCR_MAP && dialogT <= 0) DrawNotes();
         break;
     case GS_PHOTO: if (photoHud) DrawPhotoHud(); DrawNotes(); break;
     case GS_DEAD: DrawDeath(); break;
@@ -85,7 +85,7 @@ void Game::DrawLoading() {
     u.Rect(bx, by, bw * Saturate(loadProgress), u.S(4), Gold());
     u.Text(loadText + "...", u.w / 2, by + u.S(18), u.S(26), Parch(0.75f), ALIGN_CENTER);
     static const char* tips[] = {"Tip: hold Shift on horseback and tap it again to push into a gallop.",
-                                 "Tip: Steady Hand (Q while aiming) slows time. Whiskey refills it.",
+                                 "Tip: Steady Hand (F while aiming) slows time. Whiskey refills it.",
                                  "Tip: crouch (C) to sneak up on outlaw camps and skittish deer.",
                                  "Tip: vistas are marked by stone cairns and flags on high ground."};
     u.Text(tips[(int)(realTime / 4) % 4], u.w / 2, u.h - u.S(80), u.S(24), Parch(0.5f), ALIGN_CENTER);
@@ -139,6 +139,7 @@ void Game::DrawDeath() {
 // ------------------------------------------------------------------ play HUD
 void Game::DrawPlayHud() {
     Ui& u = g_ui;
+    if (dialogT > 0) { DrawStory(); return; }
     float mr = u.S(108), mcx = u.S(56) + mr, mcy = u.h - u.S(56) - mr;
     DrawMinimap(mcx, mcy, mr);
     DrawCores(mcx + mr + u.S(34), mcy - mr + u.S(26));
@@ -179,6 +180,7 @@ void Game::DrawPlayHud() {
         u.Circle(cx, cy, u.S(3.2f), RGBA(0, 0, 0, 0.5f * pl.aimBlend));
         u.Circle(cx, cy, u.S(2.2f), c);
     } else u.Circle(cx, cy, u.S(1.6f), RGBA(1, 1, 1, 0.35f));
+    if (aimLock && pl.aimBlend > 0.5f) u.Text("Aim locked  -  tap Q to lower", cx, cy + u.S(60), u.S(18), Parch(0.5f), ALIGN_CENTER);
     if (hitMarker > 0) {
         float s = u.S(9), g = u.S(5), al = hitMarker * 4;
         u32 c = killMarker > 0 ? Blood(al) : RGBA(1, 1, 1, al);
@@ -214,6 +216,55 @@ void Game::DrawPlayHud() {
     }
     if (pl.steadyActive) u.Text("STEADY HAND", u.w / 2, u.S(120), u.S(26), Gold(0.6f + 0.3f * sinf(realTime * 6)), ALIGN_CENTER);
     if (pl.mounted && horse.stamina < 15 && horse.gallopBoost > 0.3f) u.Text(horse.name + " is exhausted", u.w / 2, u.h - u.S(200), u.S(24), Blood(0.85f), ALIGN_CENTER);
+    DrawStory();
+}
+
+// story: objective, talk markers, chapter cards, conversation subtitles
+void Game::DrawStory() {
+    Ui& u = g_ui;
+    if (dialogT > 0 && dialogIdx < dialog.size()) {
+        const DialogLine& d = dialog[dialogIdx];
+        float a = Saturate(dialogT * 5);
+        float y = u.h * 0.80f;
+        u.Text(d.speaker, u.w / 2, y - u.S(46), u.S(26), d.player ? Parch(0.75f * a) : Gold(a), ALIGN_CENTER);
+        float wrap = u.S(1100);
+        float tw = u.TextWidth(d.text, u.S(32));
+        if (tw <= wrap) u.Text(d.text, u.w / 2, y, u.S(32), Parch(a), ALIGN_CENTER);
+        else u.TextWrapped(d.text, u.w / 2 - wrap / 2, y, wrap, u.S(32), Parch(a), 1.2f, ALIGN_CENTER);
+        u.Text("[E] Continue", u.w - u.S(60), u.h - u.S(150), u.S(20), Parch(0.45f), ALIGN_RIGHT);
+        return;
+    }
+    // objective under the clock (and under the bounty, if one is active)
+    if (hasObjective && !objective.empty() && vistaPlace < 0) {
+        float rx = u.w - u.S(48), y = u.S(36) + u.S(92) + (activeBounty >= 0 ? u.S(66) : 0);
+        u.Text("OBJECTIVE", rx, y, u.S(20), Gold(0.9f), ALIGN_RIGHT);
+        u.Text(objective, rx, y + u.S(24), u.S(26), Parch(0.92f), ALIGN_RIGHT);
+    }
+    // gold marker over anyone with something to say
+    for (auto& n : npcs) {
+        if (!n.story || n.state == NS_DEAD || !StoryCanTalk(n)) continue;
+        Vec3 hp = n.pose.pos + Vec3(0, n.pose.sitting ? 1.6f : 2.25f, 0);
+        float dd = Distance(hp, cam.pos);
+        Vec2 sp;
+        if (dd < 60 && cam.Project(hp, u.w, u.h, sp)) {
+            float bob = sinf(realTime * 3) * u.S(3);
+            u.Diamond(sp.x, sp.y + bob, u.S(8), Gold(0.95f));
+            if (dd < 20) u.Text(n.name, sp.x, sp.y - u.S(34), u.S(20), Gold(0.9f), ALIGN_CENTER);
+        }
+    }
+    // chapter card
+    if (cardT >= 0) {
+        float dur = chapter == 7 ? 9.0f : 7.0f;
+        float a = SmoothStep(0.3f, 1.3f, cardT) * (1 - SmoothStep(dur - 1.4f, dur - 0.2f, cardT));
+        float y = u.h * 0.36f;
+        u.Gradient(0, y - u.S(120), u.w, u.S(330), RGBA(0, 0, 0, 0.35f * a));
+        u.Text(cardKicker, u.w / 2, y - u.S(44), u.S(26), Parch(0.85f * a), ALIGN_CENTER);
+        u.Text(cardTitle, u.w / 2, y, u.S(88), Gold(a), ALIGN_CENTER, FONT_TITLE);
+        float lw = u.S(220) * SmoothStep(0.6f, 1.8f, cardT);
+        u.Rect(u.w / 2 - lw, y + u.S(110), lw * 2, u.S(2), Parch(0.55f * a));
+        if (chapter == 7) u.Text("Thank you for playing", u.w / 2, y + u.S(126), u.S(26), Parch(0.85f * a), ALIGN_CENTER);
+        else if (!objective.empty()) u.Text(objective, u.w / 2, y + u.S(126), u.S(26), Parch(0.85f * a), ALIGN_CENTER);
+    }
 }
 
 void Game::DrawMinimap(float cx, float cy, float r) {
@@ -558,8 +609,8 @@ void Game::DrawControls() {
     static const K left[] = {{"W A S D", "Move / steer horse"}, {"Mouse", "Look"}, {"Shift", "Sprint / spur horse (tap to gallop)"}, {"Space", "Jump"},
                              {"C", "Crouch (sneak)"}, {"E", "Interact, mount, dismount"}, {"H", "Whistle for your horse"}, {"V", "Cinematic ride to waypoint"},
                              {"T", "Drink health tonic"}, {"M", "Map"}, {"Esc", "Pause"}};
-    static const K right[] = {{"Right mouse", "Aim"}, {"Left mouse", "Shoot"}, {"R", "Reload"}, {"1 / 2  or wheel", "Revolver / rifle"},
-                              {"Q (while aiming)", "Steady Hand (slow time)"}, {"P", "Photo mode"}, {"F5", "Quick save"}, {"F12", "Screenshot"},
+    static const K right[] = {{"Q  or right mouse", "Aim (tap Q to lock)"}, {"Left mouse", "Shoot"}, {"R", "Reload"}, {"1 / 2  or wheel", "Revolver / rifle"},
+                              {"F (while aiming)", "Steady Hand (slow time)"}, {"P", "Photo mode"}, {"F5", "Quick save"}, {"F12", "Screenshot"},
                               {"Alt + Enter", "Fullscreen"}, {"Gamepad", "Fully supported (XInput)"}};
     for (size_t i = 0; i < sizeof left / sizeof left[0]; i++) {
         float yy = y + u.S(120) + i * u.S(46);

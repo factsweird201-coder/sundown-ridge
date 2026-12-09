@@ -1101,53 +1101,133 @@ void Characters::DrawHuman(Renderer& r, const HumanPose& p, const Outfit& o, flo
     const float pantsMat = MAT_CLOTH + (o.pantsType == 1 ? CLOTH_DENIM : CLOTH_WOOL);
     const float faceMat = MAT_FACE + Clamp(o.stubble, 0.0f, 1.0f) * 0.88f;
     // --- root frame
-    Mat4 root;
-    float fall = SmoothStep(0, 1, p.death);
-    if (rideFrame && !p.death) root = *rideFrame;
-    else root = RX(-fall * PI * 0.5f) * T(Vec3(0, fall * 0.12f, 0)) * RY(p.yaw) * T(p.pos);
-    float sp = p.speed;
-    float ph = p.walkPhase;
-    float stride = std::min(0.75f, sp * 0.16f);
-    float run = SmoothStep(3.0f, 6.0f, sp);
-    float bob = p.riding ? p.rideBounce : (fabsf(sinf(ph)) * 0.05f * Saturate(sp) - p.crouch * 0.3f);
-    float hipY = p.riding ? 0.0f : (p.sitting ? 0.48f : 0.95f + bob);
-    float sway = p.riding || p.sitting ? 0.0f : sinf(ph) * 0.04f * Saturate(sp);   // hip roll while walking
-    Mat4 hips = RZ(sway) * T(Vec3(0, hipY, 0)) * root;
+    Mat4 root = (rideFrame && p.death <= 0) ? *rideFrame : RY(p.yaw) * T(p.pos);
+    const float tGlobal = GetTickCount() * 0.001f;
+    const float sd = p.seed * 13.7f;
+    const float sp = p.speed;
+    const bool onFoot = !p.riding && !p.sitting;
+    // death: knees buckle first, then the body goes over backwards and rolls a little to one side
+    const float dA = Sm(0.0f, 0.4f, p.death), dB = Sm(0.25f, 1.0f, p.death), alive = p.death > 0 ? 0.0f : 1.0f;
+    const float dS = p.deathSide < 0 ? -1.0f : 1.0f;
+    // gait: t = 0 at heel strike of the right leg; the left leg is half a cycle behind
+    const float cyc = p.walkPhase / TAU;
+    const float run = SmoothStep(3.0f, 6.0f, sp) * alive;
+    const float moveW = Saturate(sp * 2.5f) * alive * (onFoot ? 1.0f : 0.0f) * (1 - p.swim);
+    const float idleW = (1 - Saturate(sp * 3.0f)) * alive * (onFoot ? 1.0f : 0.0f) * (1 - p.swim) * (1 - p.air);
+    const float amp = std::min(0.62f, 0.16f + sp * 0.12f);   // stride grows with speed
+    auto frac = [](float x) { return x - floorf(x); };
+    auto Gc = [](float x, float w) { x -= floorf(x + 0.5f); return expf(-(x * x) / (w * w)); };   // circular bump on [0,1)
+    struct LegA { float thigh, knee, foot; };
+    auto gait = [&](float t) {
+        LegA w, r;
+        // walk: stance 60%, loading-response knee flex, heel rocker, push-off, swing flexion
+        float a = amp;
+        if (t < 0.6f) w.thigh = Lerp(-0.75f * a, 0.55f * a, t / 0.6f);
+        else { float u = (t - 0.6f) / 0.4f; w.thigh = Lerp(0.55f * a, -0.75f * a, 0.5f - 0.5f * cosf(PI * u)); }
+        float ks = a / 0.6f;
+        w.knee = 0.06f + 0.22f * ks * Gc(t - 0.13f, 0.08f) + 1.05f * ks * Gc(t - 0.72f, 0.13f);
+        w.foot = (-0.24f * Gc(t, 0.07f) - 0.12f * Gc(t - 0.93f, 0.06f) + 0.55f * Gc(t - 0.6f, 0.075f)) * std::min(1.0f, ks * 1.3f);
+        // run: 38% stance, deep stance flex, high heel recovery, reach then retract before strike
+        float b = 0.62f;
+        if (t < 0.38f) r.thigh = Lerp(-0.55f * b, 0.7f * b, t / 0.38f);
+        else {
+            float u = (t - 0.38f) / 0.62f;
+            r.thigh = Lerp(0.7f * b, -0.95f * b, SmoothStep(0.0f, 0.8f, u)) + 0.4f * b * SmoothStep(0.8f, 1.0f, u);
+        }
+        r.knee = 0.14f + 0.45f * Gc(t - 0.15f, 0.1f) + 2.0f * Gc(t - 0.62f, 0.17f);
+        r.foot = -0.06f * Gc(t, 0.06f) + 0.75f * Gc(t - 0.38f, 0.07f) + 0.25f * Gc(t - 0.62f, 0.12f);
+        LegA o{Lerp(w.thigh, r.thigh, run), Lerp(w.knee, r.knee, run), Lerp(w.foot, r.foot, run)};
+        return o;
+    };
+    LegA leg[2];   // 0 left, 1 right
+    for (int k = 0; k < 2; k++) {
+        float t = frac(cyc + (k ? 0.0f : 0.5f));
+        LegA g = gait(t);
+        leg[k] = {g.thigh * moveW, Lerp(0.05f, g.knee, moveW), g.foot * moveW};
+    }
+    // idle: weight shifts from leg to leg every few seconds, the free knee relaxes
+    float shift = sinf(tGlobal * 0.42f + sd) * 0.7f + sinf(tGlobal * 0.17f + sd * 2.1f) * 0.3f;
+    for (int k = 0; k < 2; k++) {
+        float free = Saturate((k ? -shift : shift) * 1.6f) * idleW;
+        leg[k].knee += free * 0.22f; leg[k].thigh -= free * 0.08f; leg[k].foot += free * 0.12f;
+    }
+    // crouch, jump tuck
+    for (int k = 0; k < 2; k++) {
+        leg[k].thigh += -p.crouch * 0.75f - p.air * (k ? 0.55f : 0.25f) - p.land * 0.35f;
+        leg[k].knee += p.crouch * 1.35f + p.air * (k ? 1.1f : 0.6f) + p.land * 0.6f;
+        leg[k].foot += -p.crouch * 0.55f + p.air * 0.35f - p.land * 0.2f;
+    }
+    // hips rest on whichever leg reaches the ground (keeps the stance foot planted and gives the gait its bob)
+    auto reach = [&](const LegA& g) {
+        float ankle = 0.06f + 0.13f * sinf(std::max(0.0f, g.foot + g.thigh + g.knee - 0.05f) * 0.8f) * moveW;
+        return 0.45f * cosf(g.thigh) + 0.44f * cosf(g.thigh + g.knee) + ankle;
+    };
+    float hipY = std::max(reach(leg[0]), reach(leg[1]));
+    float tR = frac(cyc);
+    hipY += run * moveW * 0.06f * (Gc(tR - 0.44f, 0.07f) + Gc(tR - 0.94f, 0.07f));   // flight phase
+    hipY += p.air * 0.25f;
+    if (p.riding) hipY = 0.0f;
+    else if (p.sitting) hipY = 0.48f;
+    // swimming: body pitched forward near the surface
+    hipY = Lerp(hipY, 1.05f, p.swim);
+    // death sink
+    hipY = Lerp(hipY - 0.38f * dA, 0.13f, dB);
+    float sway = onFoot ? (leg[1].thigh - leg[0].thigh) * 0.0f + sinf(cyc * TAU) * 0.035f * moveW * (1 - run * 0.5f) : 0.0f;   // pelvic list
+    float hipShiftX = shift * 0.03f * idleW;
+    sway += shift * 0.045f * idleW;
+    float pelvisYaw = (leg[1].thigh - leg[0].thigh) * (0.16f - run * 0.05f);
+    float bank = p.lean * alive;
+    Mat4 hips = RX(-dB * PI * 0.5f + p.swim * 1.2f) * RZ(sway + bank + dS * dB * 0.22f) * RY(pelvisYaw + dS * dB * 0.3f) * T(Vec3(hipShiftX, hipY, 0)) * root;
     fHips = hips;
     float bulk = o.bulk;
     Mat4 B = S(Vec3(bulk, 1, 0.55f + 0.45f * bulk));
     float lb = 0.6f + 0.4f * bulk;
-    float tGlobal = GetTickCount() * 0.001f;
 
     // --- legs
     float legSwing[2] = {0, 0};
     for (int s = -1; s <= 1; s += 2) {
-        float swing, knee, splay = 0;
-        if (p.riding) { swing = -0.9f; knee = 1.05f; splay = s * 0.42f; }
-        else if (p.sitting) { swing = -1.5f; knee = 1.5f; }
+        int k = s > 0;
+        float swing, knee, footA, splay = 0, footTwist = 0;
+        if (p.riding && !p.death) { swing = -0.9f; knee = 1.05f; splay = s * 0.42f; footA = -0.45f; footTwist = -s * 0.35f; }
+        else if (p.sitting && !p.death) { swing = -1.5f; knee = 1.5f; footA = -0.1f; }
         else {
-            float lp = ph + (s > 0 ? 0 : PI);
-            swing = sinf(lp) * stride * (1 + run * 0.3f) - p.crouch * 0.6f;
-            knee = std::max(0.0f, sinf(lp + 1.4f)) * stride * (1.2f + run) + p.crouch * 1.1f + 0.05f;
+            swing = leg[k].thigh; knee = leg[k].knee;
+            footA = leg[k].foot - swing - knee * 0.92f;   // world foot angle -> ankle angle
+            // swim: frog kick
+            float kick = sinf(tGlobal * 3.2f + k * PI);
+            swing = Lerp(swing, -0.35f + kick * 0.3f, p.swim); knee = Lerp(knee, 0.6f + kick * 0.5f, p.swim); splay = Lerp(splay, s * 0.15f, p.swim);
+            footA = Lerp(footA, 0.6f, p.swim);
+            // dying: buckle, then lie with one leg bent
+            float lieSwing = k ? -0.45f : 0.12f, lieKnee = k ? 0.9f : 0.1f;
+            swing = Lerp(Lerp(swing, -0.55f, dA), lieSwing, dB); knee = Lerp(Lerp(knee, 1.35f, dA), lieKnee, dB);
+            footA = Lerp(footA, 0.35f, std::max(dA, dB)); splay += s * 0.12f * dB;
         }
-        legSwing[s > 0] = swing;
+        legSwing[k] = swing;
         Mat4 thighJ = Joint(hips, Vec3(s * 0.105f * bulk, 0, 0), swing, 0, splay);
         draw(H.thigh, S(Vec3(lb, 1, lb)) * thighJ, o.pants, pantsMat);
         Mat4 kneeJ = Joint(thighJ, Vec3(0, -0.45f, 0), knee);
         draw(H.shin, kneeJ, o.pants * 0.95f, pantsMat);
-        float footA = p.riding ? -0.45f : (p.sitting ? -0.1f : -knee * 0.3f + std::max(0.0f, -swing) * 0.3f);
-        Mat4 ankle = Joint(kneeJ, Vec3(0, -0.44f, 0), footA, p.riding ? -s * 0.35f : 0.0f);
+        Mat4 ankle = Joint(kneeJ, Vec3(0, -0.44f, 0), footA, footTwist);
         draw(H.boot, ankle, o.boots, MAT_LEATHER);
-        { int k = s > 0; fThigh[k] = thighJ; fKnee[k] = kneeJ; fAnkle[k] = ankle; }
+        fThigh[k] = thighJ; fKnee[k] = kneeJ; fAnkle[k] = ankle;
         if (hits && !p.riding) hits->push_back({kneeJ.TransformPoint(Vec3(0, 0.05f, 0)), 0.12f, 2});
     }
     draw(H.pelvis, B * hips, o.pants, pantsMat);
     draw(H.gunbelt, B * hips, Vec3(0.42f, 0.33f, 0.18f), MAT_LEATHER);
     // --- torso
-    float lean = p.riding ? 0.12f : (run * 0.25f + (p.aiming ? 0.05f : 0)) - p.crouch * 0.4f;
-    float twist = p.aiming ? Clamp(p.aimYaw, -1.2f, 1.2f) * 0.6f : sinf(ph) * stride * 0.15f;
-    float breathe = sinf(tGlobal * 1.6f) * 0.006f;
-    Mat4 spine = Joint(hips, Vec3(0, 0.02f, 0), lean, twist, -sway * 0.6f);
+    const float rel = Sm(0.0f, 0.12f, p.reload) * (1 - Sm(0.85f, 1.0f, p.reload));
+    const float talkN = sinf(tGlobal * 2.3f + sd) * 0.6f + sinf(tGlobal * 3.7f + sd * 1.3f) * 0.4f;
+    float gallopRide = p.riding ? SmoothStep(4.0f, 11.0f, sp) : 0.0f;
+    float lean = p.riding ? 0.1f + gallopRide * 0.22f + sinf(cyc * TAU * 2) * 0.03f * gallopRide
+                          : (run * 0.2f * moveW + (p.aiming ? 0.05f : 0) + p.crouch * 0.42f + p.air * 0.12f + p.land * 0.25f + rel * 0.12f);
+    lean += -p.hurt * 0.35f;
+    lean += sinf(cyc * TAU * 2 + 0.6f) * 0.025f * moveW;                  // trunk nods with each step
+    lean = Lerp(Lerp(lean, 0.45f, dA), -0.05f, dB);
+    lean = Lerp(lean, -0.9f, p.swim);                                      // head up out of the water
+    float twist = p.aiming ? Clamp(p.aimYaw, -1.2f, 1.2f) * 0.6f : -pelvisYaw * 1.9f;   // shoulders counter the pelvis
+    twist += p.hurt * p.hurtSide * 0.35f + dS * dB * 0.25f + talkN * 0.06f * p.talk;
+    float breatheRate = 1.6f + run * 1.6f, breathe = sinf(tGlobal * breatheRate + sd) * (0.006f + run * 0.006f);
+    Mat4 spine = Joint(hips, Vec3(0, 0.02f, 0), lean, twist, -sway * 0.7f - bank * 0.4f);
     fSpine = spine;
     draw(H.torso, S(Vec3(1 + breathe, 1, 1 + breathe)) * B * spine, o.shirt, shirtMat);
     draw(H.belt, B * spine, Vec3(0.42f, 0.33f, 0.18f), MAT_LEATHER);
@@ -1168,18 +1248,29 @@ void Characters::DrawHuman(Renderer& r, const HumanPose& p, const Outfit& o, flo
         }
     }
     // holstered revolver on the right hip
+    const bool gunInHand = p.weapon == 1 && (p.aiming || p.riding || p.reload > 0);
     Mat4 holsterM = RX(1.3f) * RZ(0.08f) * T(Vec3(0.19f * bulk, 0.04f, 0.035f)) * hips;
     draw(H.holster, holsterM, Vec3(1), MAT_LEATHER);
-    if (!(p.aiming && p.weapon == 1) && !(p.riding && p.weapon == 1)) draw(revolver, holsterM, Vec3(1), MAT_METAL);
+    if (!gunInHand) draw(revolver, holsterM, Vec3(1), MAT_METAL);
     Mat4 neck = Joint(spine, Vec3(0, 0.62f, 0), 0);
     if (hits) {
         hits->push_back({spine.TransformPoint(Vec3(0, 0.38f, 0)), 0.24f, 0});
         hits->push_back({spine.TransformPoint(Vec3(0, 0.1f, 0)), 0.2f, 0});
     }
-    // --- head
-    float idle = (!p.aiming && sp < 0.2f) ? sinf(tGlobal * 0.4f + p.pos.x) * 0.25f : 0.0f;
-    float headPitch = p.aiming ? p.aimPitch * 0.6f : -lean * 0.4f;
-    float headYaw = p.aiming ? Clamp(p.aimYaw, -1.2f, 1.2f) * 0.4f : idle;
+    // --- head: idle glances, looking where the player looks, stabilised against the gait
+    float glance = sinf(tGlobal * 0.31f + sd) * 0.6f + sinf(tGlobal * 0.83f + sd * 0.7f) * 0.25f;
+    glance = (glance < 0 ? -1.0f : 1.0f) * SmoothStep(0.25f, 0.75f, fabsf(glance)) * 0.55f;   // holds, then turns
+    float headPitch, headYaw;
+    if (p.aiming) { headPitch = p.aimPitch * 0.6f; headYaw = Clamp(p.aimYaw, -1.2f, 1.2f) * 0.4f; }
+    else {
+        headPitch = -lean * 0.45f + p.lookPitch * 0.5f + rel * 0.45f - sinf(cyc * TAU * 2 + 0.6f) * 0.02f * moveW;
+        float lookW = Saturate(fabsf(p.look) * 4.0f);
+        headYaw = Lerp(glance * idleW * (1 - p.talk), Clamp(p.look, -1.1f, 1.1f) * 0.75f, lookW) - twist * 0.75f * (1 - lookW);
+        headPitch += talkN * 0.05f * p.talk;
+    }
+    headPitch += p.hurt * -0.3f;
+    headPitch = Lerp(Lerp(headPitch, 0.5f, dA), -0.15f, dB);
+    headYaw = Lerp(headYaw, dS * 0.7f, dB);
     Mat4 headJ = Joint(neck, Vec3(0, 0.02f, 0), headPitch, headYaw);
     fNeck = neck; fHead = headJ;
     draw(H.neck, headJ, o.skin, MAT_SKIN);
@@ -1195,8 +1286,10 @@ void Characters::DrawHuman(Renderer& r, const HumanPose& p, const Outfit& o, flo
     if (hits) hits->push_back({headJ.TransformPoint(Vec3(0, 0.15f, 0)), 0.13f, 1});
 
     // --- arms
+    const int idleStyle = (int)(p.seed * 7.0f) % 3;   // 0 relaxed, 1 thumbs in the belt, 2 hands loose and wider
     for (int s = -1; s <= 1; s += 2) {
-        float sx, sz = s * 0.08f, el;
+        int k = s > 0;
+        float sx, sz = s * 0.08f, el, wristT = 0;
         bool right = s > 0;
         bool aimArm = p.aiming && p.weapon > 0 && (right || p.weapon == 2);
         if (aimArm) {
@@ -1204,13 +1297,47 @@ void Characters::DrawHuman(Renderer& r, const HumanPose& p, const Outfit& o, flo
             sz = right ? 0.0f : -0.45f;
             el = right ? 0.0f : -0.6f;
             if (p.weapon == 2 && right) { sx += 0.2f; el = -0.9f; sz = 0.25f; }
-        } else if (p.riding) { sx = -0.6f; el = -0.9f; sz = s * 0.15f; }
-        else if (p.wave > 0 && right) { sx = -2.6f * p.wave; el = -0.6f * p.wave + sinf(GetTickCount() * 0.012f) * 0.3f * p.wave; sz = 0.3f * p.wave; }
+        } else if (p.riding) {
+            // hands on the reins, rising and falling with the gait
+            float bounce = sinf(cyc * TAU * 2) * 0.06f * gallopRide;
+            sx = -0.6f - gallopRide * 0.15f + bounce; el = -0.9f - gallopRide * 0.2f; sz = s * 0.15f;
+        } else if (p.wave > 0 && right) { sx = -2.6f * p.wave; el = -0.6f * p.wave + sinf(tGlobal * 12.0f) * 0.3f * p.wave; sz = 0.3f * p.wave; }
         else if (p.sitting) { sx = -0.5f; el = -0.8f; }
         else {
-            float lp = ph + (s > 0 ? PI : 0);
-            sx = sinf(lp) * stride * 0.8f;
-            el = -0.15f - run * 0.9f - std::max(0.0f, sinf(lp)) * 0.2f;
+            // walking: arms swing with the opposite leg, a beat behind, elbows bend as they come forward
+            const LegA& opp = leg[k ? 0 : 1];
+            float sw = opp.thigh * (0.85f - run * 0.1f);
+            sx = sw * moveW;
+            el = (-0.16f - run * 1.15f - std::max(0.0f, -sw) * 0.55f) * moveW;
+            sz += s * run * 0.06f;
+            // idle styles
+            float iw = idleW;
+            if (idleStyle == 1) { sx += 0.3f * iw; sz += s * 0.38f * iw; el += -0.85f * iw; }
+            else if (idleStyle == 2) { sz += s * 0.1f * iw; el += -0.12f * iw; sx += sinf(tGlobal * 0.5f + sd + k) * 0.04f * iw; }
+            else { el += (-0.14f + sinf(tGlobal * 1.6f + sd) * 0.02f) * iw; }
+            // crouch: hands forward for balance; jump: arms up
+            sx += 0.1f * p.crouch - 0.7f * p.air; el += -0.45f * p.crouch - 0.4f * p.air; sz += s * 0.2f * p.air;
+            // talking: hands gesture
+            if (p.talk > 0) {
+                float gN = sinf(tGlobal * (2.1f + k * 0.9f) + sd + k * 1.7f) * 0.5f + 0.5f;
+                float use = right ? 1.0f : 0.55f;
+                sx = Lerp(sx, -0.2f - gN * 0.3f * use, p.talk * use); el = Lerp(el, -0.85f - gN * 0.35f, p.talk * use);
+                sz = Lerp(sz, s * (0.18f + gN * 0.2f), p.talk * use); wristT = (gN - 0.5f) * 0.6f * p.talk;
+            }
+            // reloading: gun brought to the chest, the off hand feeds cartridges
+            if (rel > 0) {
+                float feed = sinf(p.reload * PI * 12.0f) * 0.12f;
+                if (right) { sx = Lerp(sx, -0.3f, rel); sz = Lerp(sz, -0.28f, rel); el = Lerp(el, -1.0f, rel); }
+                else { sx = Lerp(sx, -0.25f + feed, rel); sz = Lerp(sz, 0.32f, rel); el = Lerp(el, -1.2f - feed, rel); }
+            }
+            // swimming: breaststroke
+            float st = tGlobal * 3.2f;
+            sx = Lerp(sx, -2.4f + sinf(st) * 0.6f, p.swim); sz = Lerp(sz, s * (0.5f + cosf(st) * 0.4f), p.swim); el = Lerp(el, -0.5f + sinf(st) * 0.4f, p.swim);
+            // flinch
+            sx += p.hurt * -0.4f * (right == (p.hurtSide > 0) ? 1.0f : 0.3f);
+            // dying: arms fly up as the knees go, then lie flung out
+            float lieUp = k ? -1.9f : -0.35f;
+            sx = Lerp(Lerp(sx, -0.7f, dA), lieUp, dB); sz = Lerp(sz, s * 0.55f, dB); el = Lerp(Lerp(el, -0.5f, dA), -0.35f, dB);
         }
         Mat4 sh = Joint(spine, Vec3(s * 0.228f * bulk, 0.535f, 0), sx, 0, sz + s * 0.06f);
         Vec3 sleeve = o.hasCoat ? o.coat : o.shirt;
@@ -1218,11 +1345,11 @@ void Characters::DrawHuman(Renderer& r, const HumanPose& p, const Outfit& o, flo
         draw(H.upperArm, sh, sleeve, sleeveMat);
         Mat4 elbow = Joint(sh, Vec3(0, -0.3f, 0), el);
         draw(H.forearm, elbow, sleeve * 0.97f, sleeveMat);
-        Mat4 hand = Joint(elbow, Vec3(0, -0.285f, 0), 0, aimArm ? 0.0f : s * 0.2f);
-        bool holding = (right && p.weapon == 1 && (p.aiming || p.riding)) || (p.weapon == 2 && aimArm) || p.riding;
-        { int k = s > 0; fSh[k] = sh; fElbow[k] = elbow; fHand[k] = hand; fHold[k] = holding; }
+        Mat4 hand = Joint(elbow, Vec3(0, -0.285f, 0), wristT, aimArm ? 0.0f : s * 0.2f);
+        bool holding = (right && gunInHand) || (p.weapon == 2 && aimArm) || p.riding;
+        fSh[k] = sh; fElbow[k] = elbow; fHand[k] = hand; fHold[k] = holding || (idleStyle == 1 && idleW > 0.5f && !p.talk);
         draw(holding ? H.fist[right] : H.handOpen[right], hand, o.skin, MAT_SKIN);
-        if (right && p.weapon == 1 && (p.aiming || p.riding)) draw(revolver, RX(PI / 2) * T(Vec3(0, -0.07f, 0.02f)) * hand, Vec3(1), MAT_METAL);
+        if (right && gunInHand) draw(revolver, RX(PI / 2 - rel * 0.9f) * T(Vec3(0, -0.07f, 0.02f)) * hand, Vec3(1), MAT_METAL);
         if (right && p.weapon == 2 && p.aiming) draw(rifle, RX(PI / 2) * T(Vec3(0, -0.06f, 0.0f)) * hand, Vec3(1), MAT_DEFAULT);
     }
     // slung rifle when not aiming
@@ -1242,7 +1369,7 @@ void Characters::DrawHuman(Renderer& r, const HumanPose& p, const Outfit& o, flo
         src[R.upper[k]] = &fSh[k]; src[R.lower[k]] = &fElbow[k]; src[R.hand[k]] = &fHand[k];
     }
     const Mat4 rootR = RotOnly(root);
-    const float dy = (!p.riding && !p.sitting) ? R.thighMid.y - 0.95f : 0.0f;   // keep the real legs' feet on the ground
+    const float dy = (onFoot || p.death > 0) ? R.thighMid.y - 0.95f : 0.0f;   // keep the real legs' feet on the ground
     const float curl[2] = {fHold[0] ? 1.2f : 0.28f, fHold[1] ? 1.2f : 0.28f};
     for (int b : R.order) {
         if (b >= (int)nb) continue;
@@ -1274,7 +1401,7 @@ void Characters::DrawHuman(Renderer& r, const HumanPose& p, const Outfit& o, flo
         drawP(H.gunbelt, S(Vec3(sx, 1, sz)) * T(M.hipCenter - Vec3(0, 0.05f, 0)) * pal[R.pelvis], leatherCol, MAT_LEATHER);
         Mat4 holsterS = RX(1.3f) * RZ(0.08f) * T(Vec3(M.hipHalfW + 0.016f, M.hipCenter.y - 0.012f, M.hipCenter.z + 0.035f)) * pal[R.pelvis];
         drawP(H.holster, holsterS, Vec3(1), MAT_LEATHER);
-        if (!(p.aiming && p.weapon == 1) && !(p.riding && p.weapon == 1)) drawP(revolver, holsterS, Vec3(1), MAT_METAL);
+        if (!gunInHand) drawP(revolver, holsterS, Vec3(1), MAT_METAL);
     }
     if (o.hasHat) {
         int hm = o.hatStyle == 1 ? H.hatBowler : (o.hatStyle == 2 ? H.hatFlat : H.hatCowboy);
@@ -1283,7 +1410,7 @@ void Characters::DrawHuman(Renderer& r, const HumanPose& p, const Outfit& o, flo
     }
     if (o.hasBandana && R.neck >= 0) drawP(H.bandana, T(M.bones[R.neck].head + Vec3(0, 0.03f, 0.0f)) * pal[R.head], o.bandana, MAT_CLOTH + CLOTH_COTTON);
     Mat4 handR = T(M.bones[R.hand[1]].head) * pal[R.hand[1]];
-    if (p.weapon == 1 && (p.aiming || p.riding)) drawP(revolver, RX(PI / 2) * T(Vec3(0, -0.085f, 0.02f)) * handR, Vec3(1), MAT_METAL);
+    if (gunInHand) drawP(revolver, RX(PI / 2 - rel * 0.9f) * T(Vec3(0, -0.085f, 0.02f)) * handR, Vec3(1), MAT_METAL);
     if (p.weapon == 2 && p.aiming) drawP(rifle, RX(PI / 2) * T(Vec3(0, -0.075f, 0.0f)) * handR, Vec3(1), MAT_DEFAULT);
     if (!(p.aiming && p.weapon == 2) && p.weapon == 2)
         drawP(rifle, RZ(0.9f) * RY(PI / 2) * T(Vec3(-0.2f, 0.35f, -0.17f) + Vec3(0, 0, M.hipCenter.z)) * T(M.bones[R.spine].head) * pal[R.spine], Vec3(1), MAT_DEFAULT);
@@ -1380,37 +1507,47 @@ Mat4 Characters::DrawQuadruped(Renderer& r, Species spc, const QuadPose& p, cons
     };
     Prop P = GetProp(spc);
     const QuadMeshes& M = Q[spc];
-    float fall = SmoothStep(0, 1, p.death);
-    Mat4 root = RZ(fall * PI * 0.5f) * T(Vec3(0, fall * P.bodyW * 0.4f, 0)) * RX(p.pitch) * RZ(p.roll) * RY(p.yaw) * T(p.pos);
-    float sp = p.speed;
-    // gait selection: phase offsets per leg (LF, RF, LH, RH)
+    // death: the legs fold, the body sinks, then rolls onto its side
+    const float dA = Sm(0.0f, 0.35f, p.death), dB = Sm(0.2f, 1.0f, p.death);
+    Mat4 root = RZ(dB * PI * 0.5f) * T(Vec3(0, dB * P.bodyW * 0.4f, 0)) * RX(p.pitch) * RZ(p.roll) * RY(p.yaw) * T(p.pos);
+    float sp = p.death > 0 ? 0.0f : p.speed;
+    // gaits blend smoothly: walk (lateral four-beat), trot (diagonal pairs), gallop (rotary)
+    float wTrot = SmoothStep(1.8f, 3.2f, sp) * (1 - SmoothStep(6.0f, 8.0f, sp)), wGal = SmoothStep(6.0f, 8.0f, sp), wWalk = 1 - wTrot - wGal;
+    static const float offW[4] = {0, 0.5f, 0.75f, 0.25f}, offT[4] = {0, 0.5f, 0.5f, 0}, offG[4] = {0, 0.12f, 0.55f, 0.65f};
     float off[4];
-    float amp, lift;
-    if (sp < 2.5f) { float o4[4] = {0, 0.5f, 0.75f, 0.25f}; memcpy(off, o4, sizeof off); amp = 0.25f + sp * 0.08f; lift = 0.5f; }
-    else if (sp < 7) { float o4[4] = {0, 0.5f, 0.5f, 0}; memcpy(off, o4, sizeof off); amp = 0.45f; lift = 0.8f; }
-    else { float o4[4] = {0, 0.12f, 0.55f, 0.65f}; memcpy(off, o4, sizeof off); amp = 0.65f; lift = 1.1f; }
-    if (sp < 0.05f) amp = 0;
+    for (int i = 0; i < 4; i++) off[i] = offW[i] * wWalk + offT[i] * wTrot + offG[i] * wGal;
+    float duty = 0.64f * wWalk + 0.5f * wTrot + 0.4f * wGal;
+    float amp = (0.22f + std::min(sp, 2.5f) * 0.08f) * wWalk + 0.42f * wTrot + 0.62f * wGal;
+    float lift = 0.55f * wWalk + 0.85f * wTrot + 1.1f * wGal;
+    float moving = SmoothStep(0.03f, 0.3f, sp);
+    amp *= moving;
     float gallop = SmoothStep(7, 12, sp);
-    float bob = sp > 0.05f ? sinf(p.phase * TAU * 2) * (0.02f + gallop * 0.05f) : 0;
-    float rockPitch = gallop * sinf(p.phase * TAU + 0.5f) * 0.06f;
+    float bob = moving * (sinf(p.phase * TAU * 2) * (0.015f * wWalk + 0.03f * wTrot) + sinf(p.phase * TAU) * 0.05f * wGal);
+    float rockPitch = wGal * sinf(p.phase * TAU + 0.5f) * 0.07f * moving;
     float tGlobal = GetTickCount() * 0.001f;
     float breathe = 1 + sinf(tGlobal * (1.2f + gallop * 2.5f) + p.pos.x) * (0.008f + gallop * 0.012f);
-    Mat4 body = RX(rockPitch - p.rear * 0.7f) * T(Vec3(0, P.bodyY + bob + p.rear * 0.4f, 0)) * root;
+    float sink = P.bodyY * 0.42f * dA * (1 - dB);
+    Mat4 body = RX(rockPitch - p.rear * 0.7f) * T(Vec3(0, P.bodyY + bob + p.rear * 0.4f - sink, 0)) * root;
     Vec3 coat = look.coat * 1.15f;
     draw(M.body, S(Vec3(breathe, breathe, 1)) * body, coat, MAT_COAT);
     if (hits) {
         hits->push_back({body.TransformPoint(Vec3(0, 0, P.bodyL * 0.25f)), std::max(P.bodyW, P.bodyH) * 0.55f, 0});
         hits->push_back({body.TransformPoint(Vec3(0, 0, -P.bodyL * 0.25f)), std::max(P.bodyW, P.bodyH) * 0.55f, 0});
     }
-    // legs
+    // legs: stance sweeps the hoof back along the ground, swing lifts and folds the leg forward
     Vec3 hoofTint = spc == SP_BISON ? Vec3(0.06f, 0.05f, 0.045f) : Vec3(0.12f, 0.1f, 0.08f);
+    float idleShift = sinf(tGlobal * 0.35f + p.pos.z) * (1 - moving);   // resting a hind leg now and then
     for (int i = 0; i < 4; i++) {
         bool front = i < 2;
         int side = (i % 2 == 0) ? -1 : 1;
-        float lp = (p.phase + off[i]) * TAU;
-        float sw = sinf(lp) * amp;
-        float kn = std::max(0.0f, cosf(lp)) * amp * lift;
-        if (p.death > 0) { sw = 0.3f * side; kn = 0.4f; }
+        float t = p.phase + off[i]; t -= floorf(t);
+        float sw, kn;
+        if (t < duty) { float u = t / duty; sw = Lerp(amp, -amp, u); kn = 0.04f * moving; }
+        else { float u = (t - duty) / (1 - duty); sw = Lerp(-amp, amp, 0.5f - 0.5f * cosf(PI * u)); kn = sinf(PI * powf(u, 0.8f)) * amp * lift * 1.25f; }
+        if (!front) { float rest = Saturate(idleShift * side * 2.0f); kn += rest * 0.35f; sw += rest * 0.08f; }
+        // dying: fold under, then lie with the legs loose
+        sw = Lerp(Lerp(sw, front ? -0.5f : 0.4f, dA), 0.25f * side + (front ? -0.2f : 0.2f), dB);
+        kn = Lerp(Lerp(kn, 1.5f, dA), 0.35f, dB);
         if (front && p.rear > 0) { sw = -1.2f * p.rear; kn = 1.6f * p.rear; }
         float rest = front ? 0.0f : M.hindRest;
         Vec3 hip(side * P.bodyW * (front ? 0.24f : 0.26f), -P.bodyH * 0.12f, (front ? 1 : -1) * P.bodyL * 0.34f);
@@ -1423,13 +1560,14 @@ Mat4 Characters::DrawQuadruped(Renderer& r, Species spc, const QuadPose& p, cons
         draw(M.foot, foot, sock ? look.socks : coat, MAT_COAT);
         draw(M.hoof, foot, hoofTint, MAT_DEFAULT);
     }
-    // neck and head
-    float headDown = p.headLow;
-    float neckA = P.neckAng + headDown * 1.6f + gallop * 0.3f - p.rear * 0.6f;
+    // neck and head: nods with the walk, stretches out at the gallop, drops when dying
+    float headDown = Lerp(p.headLow, 0.75f, dB);
+    float nod = moving * (sinf(p.phase * TAU * 2 + 0.8f) * 0.07f * wWalk + sinf(p.phase * TAU + 1.0f) * 0.08f * wGal);
+    float neckA = P.neckAng + headDown * 1.6f + gallop * 0.3f - p.rear * 0.6f + nod + dA * 0.4f * (1 - dB);
     Mat4 neck = Joint(body, Vec3(0, P.bodyH * P.neckY, P.bodyL * P.neckZ), neckA);
     draw(M.neck, neck, coat, MAT_COAT);
     if (M.mane >= 0) draw(M.mane, neck, look.mane, MAT_COAT);
-    float headTotal = P.headAng + headDown * 0.75f - gallop * 0.25f + sinf(tGlobal * 0.7f + p.pos.z) * 0.05f * (1 - gallop);
+    float headTotal = P.headAng + headDown * 0.75f - gallop * 0.25f + sinf(tGlobal * 0.7f + p.pos.z) * 0.05f * (1 - gallop) + nod * 0.6f;
     float headYaw = sinf(tGlobal * 0.31f + p.pos.x * 0.7f) * 0.18f * (1 - gallop) * (1 - headDown);
     Mat4 headJ = Joint(neck, Vec3(0, P.neckLen, 0), headTotal - neckA, headYaw);
     draw(M.head, headJ, coat, MAT_COAT);

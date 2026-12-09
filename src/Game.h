@@ -21,9 +21,10 @@ struct Npc {
     Outfit outfit;
     Vec3 vel, target, home;
     float hp = 100, maxHp = 100, timer = 0, fireCd = 2, flash = 0, deadTime = 0;
-    float accuracy = 0.35f, reloadT = 0, losTimer = 0, sayT = 0, waveT = 0;
+    float accuracy = 0.35f, reloadT = 0, losTimer = 0, sayT = 0, waveT = 0, prevYaw = 0;
     int camp = -1, ammo = 6, bounty = -1;
-    bool looted = false, seesPlayer = false, sitting = false;
+    bool looted = false, seesPlayer = false, sitting = false, talking = false;
+    int story = 0;   // story character id (Story.cpp), 0 = none
     std::string name, say;
     std::vector<HitSphere> hits;
 };
@@ -71,6 +72,8 @@ struct Bounty {
     Outfit outfit;
 };
 
+struct DialogLine { std::string speaker, text; bool player = false; float dur = 4; };
+
 struct MenuItem { std::string label, detail; int price = 0; bool enabled = true; int id = 0; };
 
 struct Player {
@@ -88,6 +91,7 @@ struct Player {
     float reloadT = 0, fireCd = 0, recoil = 0, hurtT = 0, regenDelay = 0, drunk = 0, aimBlend = 0;
     bool aiming = false, steadyActive = false;
     float mountT = 0;
+    float lean = 0, air = 0, land = 0, prevYaw = 0;   // animation state
     Outfit outfit;
     int kills = 0, animalsHunted = 0, bountiesDone = 0;
 };
@@ -146,6 +150,7 @@ public:
     Vec3 camSmoothTarget;
     bool cinematic = false; float cineT = 0; int cineShot = 0;
     Vec3 aimPoint; bool aimOnTarget = false;
+    float aimKeyT = 0; bool aimLock = false;   // Q: hold to aim, tap to lock aim on (trackpad play)
     float hitMarker = 0, killMarker = 0, shake = 0;
     std::string prompt, prompt2;
     int promptAction = 0, promptTarget = -1;
@@ -229,6 +234,28 @@ public:
     Outfit RandomOutfit(Rng& r, NpcRole role);
     int CampOfPlace(int place) const;
     Vec3 RandomLandPoint(const Vec3& c, float rmin, float rmax);
+
+    // ---------------------------------------------------------------- story.cpp
+    int chapter = 0, stage = 0;            // main story progress (0 = not started, 7 = finished)
+    std::string objective; Vec3 objectivePos; bool hasObjective = false;
+    std::vector<DialogLine> dialog; size_t dialogIdx = 0; float dialogT = 0; int talkTarget = -1, talkStory = 0, dialogEvent = 0;
+    float cardT = -1; std::string cardKicker, cardTitle;
+    int storyPelts = 0; float storyTimer = 0;
+    void StoryStart();
+    void StoryUpdate(float dt, float realDt);
+    void StoryChapter(int c);
+    void StoryRefresh();                   // objective text + waypoint from chapter/stage
+    void StoryEvent(int id);
+    void StoryEnsureNpcs();
+    void StoryOnRespawn();
+    void StoryTalk(int npcIndex);
+    bool StoryCanTalk(const Npc& n) const;
+    void StartDialog(const std::vector<DialogLine>& lines, int npcIndex, int doneEvent);
+    bool DialogSpeakerIsPlayer() const { return dialogT > 0 && dialogIdx < dialog.size() && dialog[dialogIdx].player; }
+    void UpdateStoryNpc(Npc& n, float dt, float dist);
+    void DrawStory();
+    int FindStoryNpc(int id) const;
+    int PlaceIndex(const char* name) const;
 
     // ---------------------------------------------------------------- gamehud.cpp
     void DrawPlayHud();

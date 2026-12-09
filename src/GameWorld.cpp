@@ -3,6 +3,7 @@
 #include "Game.h"
 
 static float GameHours(const Environment& e) { return e.day * 24.0f + e.timeOfDay; }
+static float Sm01(float x) { x = Saturate(x); return x * x * (3 - 2 * x); }
 
 // ------------------------------------------------------------------ setup
 void Game::SetupWorldState() {
@@ -113,9 +114,9 @@ void Game::SpawnTownsfolk() {
         n.pose.yaw = r.Range(0, TAU);
         npcs.push_back(n);
     }
-    Npc s; s.role = ROLE_SHERIFF; s.state = NS_IDLE; s.name = "Sheriff Abel Cole";
+    Npc s; s.role = ROLE_SHERIFF; s.state = NS_IDLE; s.name = "Sheriff Abel Cole"; s.story = 1;
     s.outfit = RandomOutfit(r, ROLE_SHERIFF);
-    s.pose.pos = TownPoint(-60, -7.5f); s.home = s.pose.pos; s.target = s.pose.pos;
+    s.pose.pos = TownPoint(-60, -5.8f); s.home = s.pose.pos; s.target = s.pose.pos;
     s.pose.yaw = g_world.townYaw + PI;   // facing across the street
     s.hp = 200; s.maxHp = 200; s.say = "Board's got fresh paper on it, friend.";
     npcs.push_back(s);
@@ -337,6 +338,7 @@ void Game::KillNpc(Npc& n, const Vec3& dir) {
     n.state = NS_DEAD; n.hp = 0; n.deadTime = 0;
     n.pose.aiming = false; n.sitting = false; n.pose.sitting = false;
     n.pose.yaw = atan2f(-dir.x, -dir.z);   // fall away from the shot
+    n.pose.deathSide = g_rng.Chance(0.5f) ? 1.0f : -1.0f; n.pose.talk = 0; n.pose.reload = 0;
     n.vel = Vec3();
     g_audio.Play3D(SFX_DEATH, n.pose.pos, 0.6f, g_rng.Range(0.85f, 1.1f));
     if (n.role == ROLE_LEADER && n.bounty >= 0 && bounties[n.bounty].status == 1) {
@@ -431,7 +433,7 @@ void Game::UpdateOutlaw(Npc& n, float dt, float dist) {
         break;
     }
     case NS_DEAD:
-        n.pose.death = std::min(1.0f, n.pose.death + dt * 1.7f);
+        n.pose.death = std::min(1.0f, n.pose.death + dt * 0.95f);
         n.deadTime += dt;
         n.pose.speed = 0;
         return;
@@ -459,7 +461,7 @@ void Game::UpdateTownsfolk(Npc& n, float dt, float dist) {
     Vec3 moveTo = n.pose.pos;
     n.waveT = std::max(0.0f, n.waveT - dt);
     if (n.state == NS_DEAD) {
-        n.pose.death = std::min(1.0f, n.pose.death + dt * 1.7f);
+        n.pose.death = std::min(1.0f, n.pose.death + dt * 0.95f);
         n.deadTime += dt; n.pose.speed = 0;
         return;
     }
@@ -506,11 +508,22 @@ void Game::UpdateNpcs(float dt) {
         n.flash = std::max(0.0f, n.flash - dt * 6);
         n.sayT = std::max(0.0f, n.sayT - dt);
         n.pose.recoil = std::max(0.0f, n.pose.recoil - dt * 5);
-        if (n.role == ROLE_TOWN || n.role == ROLE_SHERIFF) UpdateTownsfolk(n, dt, dist);
+        if (n.story) UpdateStoryNpc(n, dt, dist);
+        else if (n.role == ROLE_TOWN || n.role == ROLE_SHERIFF) UpdateTownsfolk(n, dt, dist);
         else UpdateOutlaw(n, dt, dist);
         float sp = Length(Vec3(n.vel.x, 0, n.vel.z));
         n.pose.speed = n.state == NS_DEAD ? 0 : sp;
         if (sp > 0.1f) n.pose.walkPhase += dt * (2.2f + sp * 1.75f);
+        if (dt > 0) {
+            float rate = WrapAngle(n.pose.yaw - n.prevYaw) / dt;
+            n.pose.lean = Approach(n.pose.lean, Clamp(rate * sp * 0.035f, -0.22f, 0.22f), 8, dt);
+        }
+        n.prevYaw = n.pose.yaw;
+        n.pose.hurt = std::max(0.0f, n.pose.hurt - dt * 3.0f);
+        if (n.pose.seed == 0) n.pose.seed = 0.05f + fmodf(fabsf(n.home.x * 0.37f + n.home.z * 0.71f), 0.9f);
+        if (n.reloadT > 0 && n.state == NS_COMBAT) n.pose.reload = Saturate(1 - n.reloadT / 2.4f); else n.pose.reload = 0;
+        // speaking: hands gesture while a line is up
+        n.pose.talk = Approach(n.pose.talk, (n.sayT > 0.3f && n.state != NS_DEAD && n.state != NS_COMBAT && n.pose.wave < 0.3f) || n.talking ? 1.0f : 0.0f, 4, dt);
     }
 }
 
@@ -843,8 +856,18 @@ void Game::DrawActors() {
         hp.pos = pl.pos; hp.yaw = pl.yaw; hp.walkPhase = pl.walkPhase; hp.speed = pl.speed;
         hp.aiming = pl.aimBlend > 0.5f; hp.aimPitch = camPitch; hp.aimYaw = WrapAngle(camYaw - pl.yaw);
         hp.riding = pl.mounted; hp.rideBounce = 0; hp.weapon = pl.weapon; hp.recoil = pl.recoil; hp.crouch = pl.crouch ? 1.0f : 0.0f;
-        if (pl.swimming) { hp.pos.y = kWaterLevel - 1.3f; }
-        if (state == GS_DEAD) hp.death = Saturate(deathT * 1.5f);
+        if (pl.swimming) { hp.pos.y = kWaterLevel - 1.3f; hp.swim = 1; }
+        if (state == GS_DEAD) hp.death = Saturate(deathT * 0.9f);
+        hp.seed = 0.37f; hp.lean = pl.lean; hp.air = pl.air; hp.land = Sm01(pl.land);
+        if (pl.reloadT > 0) hp.reload = Saturate(1 - pl.reloadT / (pl.weapon == 2 ? 2.3f : 1.7f));
+        hp.hurt = Saturate((pl.hurtT - 0.55f) * 2.2f); hp.hurtSide = 1;
+        // the head turns toward where the camera is looking (not past the shoulder)
+        { float rel = WrapAngle(camYaw - pl.yaw); hp.look = fabsf(rel) < 1.7f && !pl.aiming ? rel : 0.0f; hp.lookPitch = Clamp(camPitch, -0.5f, 0.5f); }
+        if (dialogT > 0 && talkTarget >= 0 && talkTarget < (int)npcs.size()) {   // face whoever is talking
+            Vec3 d = npcs[talkTarget].pose.pos - pl.pos;
+            hp.look = Clamp(WrapAngle(atan2f(d.x, d.z) - pl.yaw), -1.1f, 1.1f); hp.lookPitch = 0;
+            hp.talk = DialogSpeakerIsPlayer() ? 0.8f : 0.0f;
+        }
         float dd = Distance(pl.pos, cp);
         if (dd > 0.6f || pl.mounted) g_chars.DrawHuman(r, hp, pl.outfit, pl.hurtT > 0.8f ? (pl.hurtT - 0.8f) * 3 : 0, nullptr, dd, pl.mounted ? &frame : nullptr);
     }

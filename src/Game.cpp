@@ -85,8 +85,10 @@ void Game::NewGame() {
     env = Environment();
     env.timeOfDay = 15.8f; env.day = 1; env.cloudCover = env.cloudTarget = 0.3f; env.Recompute();
     SpawnTownsfolk();
+    dialogT = 0; talkTarget = -1; talkStory = 0; cardT = -1;
     StartPlaying();
-    Notify("Harlow's Rest", "The sheriff's board has bounties posted. Press M for your map, H to whistle for your horse.", 9);
+    StoryStart();
+    Notify("Harlow's Rest", "Follow the gold marker for the story. Q to aim (tap to lock), click to shoot, M for the map, H to whistle for your horse.", 9);
 }
 
 void Game::StartPlaying() {
@@ -203,6 +205,7 @@ bool Game::SaveGame() {
     for (size_t i = 0; i < bounties.size(); i++) fprintf(f, "bounty %zu %d\n", i, bounties[i].status);
     fprintf(f, "active %d\n", activeBounty);
     fprintf(f, "waypoint %d %.1f %.1f\n", hasWaypoint, waypoint.x, waypoint.z);
+    fprintf(f, "story %d %d %d\n", chapter, dialogT > 0 ? stage : stage, storyPelts);
     fclose(f);
     PersistFile("save.txt");
     hasSave = true;
@@ -242,6 +245,7 @@ bool Game::LoadGame() {
             if (sscanf(rest, "%d %d", &i, &s) == 2 && i >= 0 && i < (int)bounties.size()) bounties[i].status = s;
         } else if (k == "active") sscanf(rest, "%d", &activeBounty);
         else if (k == "waypoint") { int h; sscanf(rest, "%d %f %f", &h, &waypoint.x, &waypoint.z); hasWaypoint = h; }
+        else if (k == "story") sscanf(rest, "%d %d %d", &chapter, &stage, &storyPelts);
     }
     fclose(f);
     pl.pos.y = g_world.Height(pl.pos.x, pl.pos.z);
@@ -250,6 +254,10 @@ bool Game::LoadGame() {
     npcs.clear();
     SpawnTownsfolk();
     StartPlaying();
+    if (chapter == 2 && stage == 1) stage = 0;
+    StoryEnsureNpcs();
+    StoryRefresh();
+    if (chapter >= 1 && chapter <= 6) { cardT = 0; cardKicker = "CHAPTER " + std::to_string(chapter); cardTitle = objective; } else cardT = -1;
     Notify("Welcome back", Format("Day %d, %s. You have $%d.", env.day, env.ClockString(), pl.money), 5);
     return true;
 }
@@ -325,7 +333,7 @@ void Game::Update(float realDt) {
 
     // post-processing driven by gameplay
     PostParams& pp = g_renderer.post;
-    pp.letterbox = Approach(pp.letterbox, (state == GS_TITLE || vistaPlace >= 0 || (cinematic && pl.mounted && state == GS_PLAY) ||
+    pp.letterbox = Approach(pp.letterbox, (state == GS_TITLE || vistaPlace >= 0 || (dialogT > 0 && state == GS_PLAY) || (cinematic && pl.mounted && state == GS_PLAY) ||
                                            (state == GS_PHOTO && photoLetterbox)) ? 0.11f : 0.0f, 3.0f, realDt);
     pp.steady = Approach(pp.steady, pl.steadyActive ? 1.0f : 0.0f, 6.0f, realDt);
     pp.damage = Approach(pp.damage, state == GS_DEAD ? 1.0f : Saturate(pl.hurtT * 0.8f + (1 - pl.health / 100) * 0.55f), 4.0f, realDt);
@@ -361,6 +369,7 @@ void Game::UpdatePlay(float dt, float realDt) {
     UpdateBirds(dt);
     UpdateSpawning(dt);
     UpdateInteractions();
+    StoryUpdate(dt, realDt);
     UpdateDiscovery(realDt);
     UpdateParticles(dt);
     UpdateAmbience(realDt);
@@ -370,7 +379,7 @@ void Game::UpdatePlay(float dt, float realDt) {
 // ------------------------------------------------------------------ player on foot
 void Game::UpdatePlayer(float dt, float realDt) {
     Input& in = Inp();
-    bool control = vistaPlace < 0;
+    bool control = vistaPlace < 0 && dialogT <= 0;
     pl.hurtT = std::max(0.0f, pl.hurtT - dt);
     pl.drunk = std::max(0.0f, pl.drunk - dt / 40);
     pl.regenDelay -= dt;
@@ -482,6 +491,16 @@ void Game::UpdatePlayer(float dt, float realDt) {
     else if (pl.speed > 0.3f) {
         float want = atan2f(pl.vel.x, pl.vel.z);
         pl.yaw += WrapAngle(want - pl.yaw) * Saturate(dt * 10);
+    }
+    // animation: bank into turns, airborne tuck, landing dip
+    {
+        float rate = dt > 0 ? WrapAngle(pl.yaw - pl.prevYaw) / dt : 0;
+        pl.prevYaw = pl.yaw;
+        pl.lean = Approach(pl.lean, Clamp(rate * pl.speed * 0.035f, -0.22f, 0.22f), 8, dt);
+        bool wasAir = pl.air > 0.5f;
+        pl.air = Approach(pl.air, (!pl.grounded && !pl.swimming) ? 1.0f : 0.0f, pl.grounded ? 14.0f : 6.0f, dt);
+        if (wasAir && pl.grounded) pl.land = 1;
+        pl.land = std::max(0.0f, pl.land - dt * 4.0f);
     }
     // footsteps
     float prevPhase = pl.walkPhase;
@@ -625,7 +644,7 @@ void Game::UpdateCamera(float realDt) {
     float aspect = (float)g_gfx.width / std::max(1u, g_gfx.height);
     GfxSettings& gs = g_renderer.settings;
     if (realDt <= 0) { cam.Update(aspect); return; }
-    bool look = vistaPlace < 0 && state == GS_PLAY;
+    bool look = vistaPlace < 0 && state == GS_PLAY && dialogT <= 0;
     float sens = 0.0022f * opts.mouseSens * (pl.aiming ? 0.6f : 1.0f);
     float dx = 0, dy = 0;
     if (look && g_platform.mouseCaptured) { dx = in.mouseDX * sens; dy = in.mouseDY * sens; }
@@ -686,6 +705,63 @@ void Game::UpdateCamera(float realDt) {
         cam.LookAt(eyeS, atS);
         cam.fov = 50 * PI / 180;
     }
+    // conversation camera: establishing two-shot, then over-the-shoulder cuts that keep to one side of the line
+    if (dialogT > 0 && state == GS_PLAY) {
+        Vec3 A = PlayerHead() + Vec3(0, 0.02f, 0), eye, at;
+        static size_t lastLine = (size_t)-1;
+        static Vec3 eyeS, atS;
+        bool cut = lastLine != dialogIdx;
+        lastLine = dialogIdx;
+        if (talkTarget >= 0 && talkTarget < (int)npcs.size()) {
+            const Npc& n = npcs[talkTarget];
+            Vec3 Bh = n.pose.pos + Vec3(0, n.pose.sitting ? 1.02f : 1.6f, 0);
+            Vec3 d = Bh - A; d.y = 0;
+            float len = std::max(0.6f, Length(d)); d = d / len;
+            Vec3 side(d.z, 0, -d.x);
+            // a shot is usable if nothing (props, terrain, the horse) sits between the lens and the subject
+            Vec3 hb = horse.a.pose.pos + Vec3(0, 1.3f, 0);
+            auto clear = [&](const Vec3& e, const Vec3& t) {
+                Vec3 inside = e; if (g_world.Collide(inside, 0.35f)) return false;   // lens inside or against a wall
+                Vec3 v = t - e; float L = Length(v); if (L < 0.05f) return true; v = v / L;
+                if (g_world.RaycastProps(e, v, L - 0.25f, nullptr) < L - 0.3f) return false;
+                float tt; if (g_world.Raycast(e, v, L - 0.2f, tt)) return false;
+                float k = Clamp(Dot(hb - e, v), 0.0f, L);
+                if (Distance(e + v * k, hb) < 1.0f) return false;   // horse in the way
+                return true;
+            };
+            bool wide = dialogIdx == 0 && dialogT < 2.6f;
+            bool pTalk = DialogSpeakerIsPlayer();
+            Vec3 subj = wide ? (A + Bh) * 0.5f - Vec3(0, 0.12f, 0) : (pTalk ? A - Vec3(0, 0.05f, 0) : Bh - Vec3(0, 0.05f, 0));
+            Vec3 from = pTalk ? Bh : A;
+            static const float sides[4] = {1, -1, 0.6f, -0.6f};
+            bool found = false;
+            Vec3 mid = (A + Bh) * 0.5f;
+            for (int c = 0; c < 4 && !found; c++) {
+                float sg = sides[c];
+                Vec3 e = wide ? mid + side * (sg * (2.3f + len * 0.5f)) - d * 0.3f + Vec3(0, 0.15f, 0)
+                              : from + (pTalk ? d : -d) * 1.05f + side * (0.5f * sg) + Vec3(0, 0.05f, 0);
+                if (clear(e, wide ? A : subj) && (!wide || clear(e, Bh))) { eye = e; found = true; }
+            }
+            // fallback: a side-on medium shot of the speaker from whichever side is open
+            for (int c = 0; c < 2 && !found; c++) {
+                Vec3 e = subj + side * (c ? -2.1f : 2.1f) + (pTalk ? d : -d) * 0.6f + Vec3(0, 0.1f, 0);
+                if (clear(e, subj)) { eye = e; found = true; }
+            }
+            if (!found) eye = from + (pTalk ? d : -d) * 0.7f + Vec3(0, 0.25f, 0);   // tight over the shoulder as a last resort
+            at = subj;
+            if (wide) cut = dialogT < 0.05f;
+        } else {   // thinking aloud: behind the shoulder, looking out where he looks
+            Vec3 f = YawToDir(pl.mounted ? horse.a.pose.yaw : pl.yaw), side(f.z, 0, -f.x);
+            if (dialogIdx % 2 == 0) { eye = A - f * 1.9f + side * 0.75f + Vec3(0, 0.25f, 0); at = A + f * 40 - Vec3(0, 3, 0); }
+            else { eye = A + f * 1.4f - side * 0.55f + Vec3(0, 0.02f, 0); at = A; }
+        }
+        eye.y = std::max(eye.y, g_world.GroundHeight(eye.x, eye.z) + 0.4f);
+        eye += (at - eye) * std::min(dialogT * 0.015f, 0.08f);   // slow push-in
+        if (cut) { eyeS = eye; atS = at; }
+        eyeS = Approach(eyeS, eye, 3, realDt); atS = Approach(atS, at, 4, realDt);
+        cam.LookAt(eyeS, atS);
+        cam.fov = 38 * PI / 180;
+    }
     // vista cinematic
     if (vistaPlace >= 0) {
         const Place& vp = g_world.places[vistaPlace];
@@ -706,7 +782,7 @@ void Game::UpdateCamera(float realDt) {
 // ------------------------------------------------------------------ combat
 void Game::UpdateCombat(float dt, float realDt) {
     Input& in = Inp();
-    bool control = vistaPlace < 0 && !pl.swimming && pl.mountT <= 0;
+    bool control = vistaPlace < 0 && !pl.swimming && pl.mountT <= 0 && dialogT <= 0;
     pl.fireCd -= dt;
     pl.recoil = std::max(0.0f, pl.recoil - dt * 5);
     hitMarker = std::max(0.0f, hitMarker - realDt);
@@ -714,7 +790,16 @@ void Game::UpdateCombat(float dt, float realDt) {
     for (auto& tl : tempLights) tl.life -= dt;
     tempLights.erase(std::remove_if(tempLights.begin(), tempLights.end(), [](const TempLight& l) { return l.life <= 0; }), tempLights.end());
 
-    bool wantAim = control && (in.MouseDown(1) || in.padLT > 0.4f) && !(cinematic && pl.mounted && !in.MouseDown(1));
+    // aim: right mouse, controller trigger, or Q. Hold Q to aim; a quick tap locks aim on until Q is tapped again,
+    // so a trackpad only ever needs a click to shoot.
+    if (in.Down('Q')) aimKeyT += realDt;
+    else {
+        if (aimKeyT > 0 && aimKeyT < 0.22f && control) { aimLock = !aimLock; if (!aimLock) g_audio.Play(SFX_UI_MOVE, 0.3f); }
+        aimKeyT = 0;
+    }
+    if (!control || state != GS_PLAY || in.Pressed(VK_SHIFT)) aimLock = false;
+    bool aimInput = in.MouseDown(1) || in.padLT > 0.4f || in.Down('Q') || aimLock;
+    bool wantAim = control && aimInput;
     if (wantAim && !pl.aiming) g_audio.Play(SFX_COCK, 0.25f, pl.weapon == 2 ? 0.8f : 1.1f);
     pl.aiming = wantAim;
     pl.aimBlend = Approach(pl.aimBlend, pl.aiming ? 1.0f : 0.0f, 12, realDt);
@@ -738,10 +823,10 @@ void Game::UpdateCombat(float dt, float realDt) {
     }
 
     // Steady Hand: slow time while aiming
-    if (control && Act('Q', PAD_LB)) {
+    if (control && Act('F', PAD_LB)) {
         if (pl.steadyActive) pl.steadyActive = false;
         else if (pl.aiming && pl.steady > 12) { pl.steadyActive = true; g_audio.Play(SFX_HIT, 0.5f, 0.5f); }
-        else if (!pl.aiming) Notify("Steady Hand", "Aim (right mouse) first, then press Q to slow time.", 3);
+        else if (!pl.aiming) Notify("Steady Hand", "Aim first (hold Q, tap Q to lock, or right mouse), then press F to slow time.", 4);
     }
     if (pl.steadyActive) {
         pl.steady -= realDt * (pl.steadyUpgrade ? 6.5f : 10.0f);
@@ -818,6 +903,7 @@ void Game::FirePlayerWeapon() {
         float dmg = hitPart == 1 ? 999.0f : (hitPart == 0 ? (rifle ? 80.0f : 48.0f) : (rifle ? 45.0f : 30.0f));
         dmg *= mult;
         n.hp -= dmg; n.flash = 1;
+        { Vec3 rgt(cosf(n.pose.yaw), 0, -sinf(n.pose.yaw)); n.pose.hurt = 1; n.pose.hurtSide = Dot(dir, rgt) > 0 ? -1.0f : 1.0f; }
         EmitImpact(hit, -dir, 2);
         hitMarker = 0.25f;
         g_audio.Play3D(SFX_HIT, hit, 0.6f);
@@ -918,13 +1004,14 @@ void Game::Respawn() {
     camYaw = pl.yaw;
     g_audio.SetMusic(MUSIC_CALM);
     Notify("Harlow's Rest", Format("The doctor patched you up. It cost you $%d.", lost), 6);
+    StoryOnRespawn();
 }
 
 // ------------------------------------------------------------------ interactions
 void Game::UpdateInteractions() {
     prompt.clear(); prompt2.clear(); promptAction = 0; promptTarget = -1;
     pl.mountT = std::max(0.0f, pl.mountT - 1 / 60.0f);
-    if (vistaPlace >= 0 || state != GS_PLAY) return;
+    if (vistaPlace >= 0 || state != GS_PLAY || dialogT > 0) return;
     Vec3 p = pl.mounted ? horse.a.pose.pos : pl.pos;
     float best = 1e9f;
     auto offer = [&](float d, float maxD, int action, int target, const std::string& text) {
@@ -948,6 +1035,8 @@ void Game::UpdateInteractions() {
                 offer(DistanceXZ(p, a.pose.pos) - 0.5f, 2.6f, 4, (int)i, std::string("[E] Skin the ") + names[a.sp]);
         }
         offer(DistanceXZ(p, horse.a.pose.pos) - 0.4f, 3.2f, 5, -1, "[E] Mount " + horse.name);
+        for (size_t i = 0; i < npcs.size(); i++)   // story conversations take priority over nearby shop doors
+            if (npcs[i].story && npcs[i].state != NS_DEAD && StoryCanTalk(npcs[i])) offer(DistanceXZ(p, npcs[i].pose.pos) - 1.5f, 2.2f, 7, (int)i, "[E] Talk to " + npcs[i].name);
         for (size_t i = 0; i < camps.size(); i++)
             if (camps[i].cleared) offer(DistanceXZ(p, g_world.places[camps[i].place].pos), 3.5f, 6, (int)i, "[E] Rest by the fire (save)");
     }
@@ -993,6 +1082,7 @@ void Game::UpdateInteractions() {
     case 6:
         Sleep(env.timeOfDay < 12 ? env.timeOfDay + 3 : env.timeOfDay + 3);
         break;
+    case 7: StoryTalk(promptTarget); break;
     }
 }
 

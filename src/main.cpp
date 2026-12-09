@@ -58,7 +58,7 @@ static void Tour(float t, float prevT) {
         G.camPitch = 0.05f;
     }
     if (at(22)) shot("outlaw camp");
-    if (t > 22.5f && t < 26) { in.mouse[1] = true; }
+    if (at(22.5f) || at(26.2f)) in.key['Q'] = true;   // tap Q: lock aim on, then off again
     if (at(23.5f)) in.mouse[0] = true;
     if (at(25.5f)) shot("gunfight");
     if (at(26.5f)) {
@@ -92,12 +92,30 @@ static void Tour(float t, float prevT) {
         G.camPitch = -0.08f;
     }
     if (at(58)) shot("forest");
+    // story: the opening conversation with the sheriff, then the next chapter card
+    if (at(59)) {
+        G.cardT = -1; G.env.timeOfDay = 16.4f;
+        int s = G.FindStoryNpc(1);
+        if (s >= 0) {
+            Npc& n = G.npcs[s];
+            n.pose.pos = n.home;
+            Vec3 f = YawToDir(n.pose.yaw), at = n.home + f * 1.8f;
+            place(at, n.pose.yaw + PI, false);
+            G.StoryTalk(s);
+        }
+    }
+    if (at(60.8f)) shot("dialogue two-shot");
+    if (at(62.5f)) shot("dialogue sheriff");
+    if (at(63)) { G.dialogIdx = 1; G.dialogT = 0.001f; }
+    if (at(64.5f)) shot("dialogue player");
+    if (at(65)) { G.dialogIdx = G.dialog.size() - 1; G.dialogT = 99; }
+    if (at(67.5f)) shot("chapter card");
 }
 
 // Model viewer for testing (--models): poses people and animals in the main street
 // and photographs them close up with the photo-mode camera.
 static int g_modelScene = -1;
-static int g_modelFirst = 0, g_modelCount = 18;   // --models-from N: start at scene N
+static int g_modelFirst = 0, g_modelCount = 23;   // --models-from N: start at scene N
 static float g_modelT = 0;
 static Outfit g_mo[3];
 static Vec3 ModelPt(float along, float side) { Vec3 p = g_game.TownPoint(-20 + along, side); p.y = g_world.Height(p.x, p.z); return p; }
@@ -155,6 +173,8 @@ static void Models(float t, float prevT) {
     case 15: ModelLook(ModelPt(0.5f, -9.5f) + up * 1.5f, ModelPt(0.5f, 0) + up * 0.9f, 55); break;          // wild horses
     case 16: ModelLook(ModelPt(2.6f, -2.9f) + up * 1.7f, ModelPt(0.2f, 0) + up * 1.25f, 42); break;          // Juniper close
     case 17: ModelLook(ModelPt(0.5f, -6.5f) + up * 1.6f, ModelPt(0.5f, 0) + up * 0.7f, 50); break;           // a horse falling
+    case 18: case 19: case 20: case 21: ModelLook(ModelPt(0.0f, -7.5f) + up * 1.0f, ModelPt(0.0f, 0) + up * 0.85f, 46); break;   // animation strips
+    case 22: ModelLook(ModelPt(0.5f, -10.5f) + up * 1.3f, ModelPt(0.5f, 0) + up * 0.7f, 50); break;
     default: break;
     }
     (void)ya;
@@ -224,6 +244,42 @@ static void DrawModelScene() {
         }
         break;
     }
+    case 18: case 19: {   // walk / run cycle: four phases side by side
+        float speed = g_modelScene == 18 ? 3.7f : 6.6f;
+        for (int i = 0; i < 4; i++) {
+            HumanPose hp; hp.pos = ModelPt(-3.3f + i * 2.2f, 0); hp.yaw = ya; hp.speed = speed; hp.walkPhase = i * TAU * 0.25f; hp.seed = 0.37f;
+            g_chars.DrawHuman(r, hp, g_mo[i % 3], 0, nullptr, 5);
+        }
+        break;
+    }
+    case 20: {   // idle styles, talking, reloading
+        for (int i = 0; i < 4; i++) {
+            HumanPose hp; hp.pos = ModelPt(-3.3f + i * 2.2f, 0); hp.yaw = yc; hp.seed = 0.05f + i * 0.143f;
+            if (i == 0) { hp.crouch = 1; hp.weapon = 1; hp.seed = 0.37f; hp.yaw = yc + 0.9f; }
+            if (i == 1) { hp.weapon = 1; hp.aiming = true; hp.yaw = yc + 0.9f; }
+            if (i == 2) hp.talk = 1;
+            if (i == 3) { hp.weapon = 1; hp.reload = 0.5f; }
+            g_chars.DrawHuman(r, hp, g_mo[i % 3], 0, nullptr, 5);
+        }
+        break;
+    }
+    case 21: {   // death: buckle, falling, down
+        static const float d[4] = {0.22f, 0.45f, 0.7f, 1.0f};
+        for (int i = 0; i < 4; i++) {
+            HumanPose hp; hp.pos = ModelPt(-3.3f + i * 2.2f, 0); hp.yaw = yc + 0.6f; hp.death = d[i]; hp.deathSide = i % 2 ? 1.0f : -1.0f;
+            g_chars.DrawHuman(r, hp, g_mo[i % 3], 0, nullptr, 5);
+        }
+        break;
+    }
+    case 22: {   // deer: walk, trot, gallop; a wolf trotting; a deer going down
+        QuadPose q; q.yaw = ya;
+        q.pos = ModelPt(-5.0f, 0); q.speed = 1.5f; q.phase = t * 0.7f; g_chars.DrawQuadruped(r, SP_DEER, q, deer, 0, nullptr, 8, true);
+        q.pos = ModelPt(-2.2f, 0); q.speed = 4.5f; q.phase = t * 1.2f + 0.3f; g_chars.DrawQuadruped(r, SP_DEER, q, deer, 0, nullptr, 8, false);
+        q.pos = ModelPt(0.8f, 0); q.speed = 11.0f; q.phase = t * 1.9f + 0.6f; g_chars.DrawQuadruped(r, SP_DEER, q, deer, 0, nullptr, 8, false);
+        q.pos = ModelPt(3.6f, 0); q.speed = 4.0f; q.phase = t * 1.2f; g_chars.DrawQuadruped(r, SP_WOLF, q, wolf, 0, nullptr, 8, false);
+        q.pos = ModelPt(6.2f, 0.6f); q.speed = 0; q.death = 0.45f; g_chars.DrawQuadruped(r, SP_DEER, q, deer, 0, nullptr, 8, false);
+        break;
+    }
     case 16: {   // Juniper walking, saddled, no rider
         QuadPose q; q.pos = ModelPt(0, 0); q.yaw = ya; q.speed = 1.6f; q.phase = t * 0.75f; q.saddled = true;
         g_chars.DrawQuadruped(r, SP_HORSE, q, bay, 0, nullptr, 4, false);
@@ -275,7 +331,7 @@ static bool RunFrame() {
         // finishes in minutes; the last step before each shot runs alone so the image is settled
         static int fast = EM_ASM_INT({ return location.search.indexOf('fast') >= 0 ? 1 : 0; });
         if (fast) {
-            static const float shots[] = {2, 8, 16, 22, 25.5f, 28.2f, 33, 37, 42.5f, 50, 52.5f, 58};
+            static const float shots[] = {2, 8, 16, 22, 25.5f, 28.2f, 33, 37, 42.5f, 50, 52.5f, 58, 60.8f, 62.5f, 64.5f, 67.5f};
             int steps = 5;
             for (float st : shots) if (autoT < st && autoT + 0.6f >= st) steps = 1;
             for (int k = 0; k < steps - 1; k++) {
@@ -284,7 +340,7 @@ static bool RunFrame() {
                 g_game.Update(1.0f / 30);
                 auto& in = g_platform.in;
                 memcpy(in.keyPrev, in.key, sizeof in.key); memcpy(in.mousePrev, in.mouse, sizeof in.mouse);
-                in.key['E'] = in.key['W'] = in.key[VK_SHIFT] = in.key['M'] = in.key[VK_ESCAPE] = false; in.mouse[0] = in.mouse[1] = false;
+                in.key['E'] = in.key['W'] = in.key[VK_SHIFT] = in.key['M'] = in.key[VK_ESCAPE] = in.key['Q'] = false; in.mouse[0] = in.mouse[1] = false;
             }
             dt = 1.0f / 30;
         }
@@ -303,7 +359,7 @@ static bool RunFrame() {
         }
         if (jumpAt > 5 && prev < 5 && autoT >= 5) { autoT = jumpAt - 1.0f; prev = autoT - 0.01f; }
         Tour(autoT, prev);
-        if (autoT > 59) return false;
+        if (autoT > 68) return false;
     }
     if (models) {
         float prev = autoT;
@@ -330,7 +386,7 @@ static bool RunFrame() {
     s_cpuUpd += c1 - c0; s_cpuWait += c2 - c1; s_cpuRec += c3 - c2; s_cpuPresent += c4 - c3;
     g_renderer.AfterPresent();
     g_platform.EndFrame();
-    if (tour) { auto& in = g_platform.in; in.key['E'] = in.key['W'] = in.key[VK_SHIFT] = in.key['M'] = in.key[VK_ESCAPE] = false; in.mouse[0] = in.mouse[1] = false; }
+    if (tour) { auto& in = g_platform.in; in.key['E'] = in.key['W'] = in.key[VK_SHIFT] = in.key['M'] = in.key[VK_ESCAPE] = in.key['Q'] = false; in.mouse[0] = in.mouse[1] = false; }
 
 #ifdef __EMSCRIPTEN__
     // dynamic resolution: laptops range from integrated GPUs to gaming cards, so trade internal
