@@ -1,0 +1,100 @@
+// The frontier: procedural terrain (mountains, plains, badlands, lake, river),
+// biomes, roads, vegetation/rock placement, town and points of interest.
+#pragma once
+#include "Common.h"
+
+constexpr float kWorldSize = 6144.0f;    // extent of the height field (m)
+constexpr float kPlayHalf = 2000.0f;     // playable area is [-kPlayHalf, kPlayHalf]^2
+constexpr int kHeightRes = 2048;         // ~3 m per texel
+constexpr int kBiomeRes = 1024;
+constexpr float kWaterLevel = 62.0f;
+
+class Renderer;
+struct Camera;
+
+enum PropKind : u8 { PK_TREE, PK_ROCK, PK_BUSH, PK_BUILDING, PK_SMALL, PK_CAMP };
+
+struct Prop {
+    int mesh = -1, lodMesh = -1;
+    Vec3 pos;
+    float yaw = 0, scale = 1;
+    Vec3 tint{1, 1, 1};
+    float collide = 0;       // collision radius (0 = none)
+    Vec2 box;                // if box.x > 0: oriented box collision (half extents x,z in local space)
+    float height = 6;        // collision height above pos.y
+    float material = 0, wind = 0, emissive = 0;
+    float drawDist = 1400;
+    float bound = 5;         // bounding radius (scaled)
+    PropKind kind = PK_TREE;
+    Mat4 world;
+};
+
+struct Place {
+    std::string name;
+    Vec3 pos;
+    float radius = 60;
+    int type = 0;            // 0 town, 1 camp, 2 vista, 3 homestead, 4 landmark
+    bool discovered = false;
+    float viewYaw = 0;       // vistas: best viewing direction
+};
+
+struct RoadSegment { Vec2 a, b; };
+
+class World {
+public:
+    void Generate(u32 seed, const std::function<void(float, const char*)>& progress);
+    float Height(float x, float z) const;
+    Vec3 Normal(float x, float z) const;
+    Vec4 Biome(float x, float z) const;      // r desert, g forest, b meadow, a road
+    float GroundHeight(float x, float z) const { return std::max(Height(x, z), kWaterLevel); }
+    bool InWater(float x, float z, float depth = 0.6f) const { return Height(x, z) < kWaterLevel - depth; }
+    bool Raycast(const Vec3& o, const Vec3& d, float maxT, float& t) const;
+    // Pushes a circle out of solid props; returns true if it moved.
+    bool Collide(Vec3& pos, float radius) const;
+    // Line of sight through props (trees/rocks/buildings), terrain included.
+    bool LineOfSight(const Vec3& a, const Vec3& b) const;
+    float RaycastProps(const Vec3& o, const Vec3& d, float maxT, int* hitProp) const;
+    void DrawProps(Renderer& r, const Camera& cam, float treeDist);
+    void BuildMeshes(Renderer& r);           // registers prop meshes
+    const Place* NearestPlace(const Vec3& p, int type, float maxDist) const;
+
+    std::vector<float> height;               // kHeightRes^2
+    std::vector<u32> biome;                  // kBiomeRes^2 RGBA8
+    std::vector<Prop> props;
+    std::vector<Place> places;
+    std::vector<RoadSegment> roads;
+    std::vector<u32> mapPixels;              // 512^2 parchment map
+    Vec3 townCenter, spawnPoint;
+    float townYaw = 0;
+    u32 seed = 1;
+
+    // mesh ids
+    struct {
+        int pine[3], pineLod, aspen[2], aspenLod, oak, oakLod, deadTree, cactus, shrub, juniper, rock[4], log, grassTuft;
+        int saloon, store, sheriff, hotel, house[2], barn, church, waterTower, windmillBase, windmillBlades, stable;
+        int bank, boardwalk, hitchPost, barrel, crate, lamp, wagon, fence, tent, campfire, cabin, cairn, flag, signpost, bounty;
+        int bigRock, mesa, trough, well, bench;
+    } m{};
+    int windmillPropIndex = -1;
+
+private:
+    void GenerateHeight(Rng& rng);
+    void CarveRiverAndRoads(Rng& rng);
+    void ComputeBiomes();
+    void PlaceTown(Rng& rng);
+    void PlacePlaces(Rng& rng);
+    void PlaceVegetation(Rng& rng);
+    void BuildMap();
+    void AddProp(Prop p);
+    void IndexProps();
+    float RawHeight(int x, int z) const { return height[(size_t)Clamp((float)z, 0, kHeightRes - 1) * kHeightRes + (size_t)Clamp((float)x, 0, kHeightRes - 1)]; }
+    float RoadDistance(float x, float z) const;
+    void FlattenArea(const Vec3& c, float r, float falloff, float h);
+
+    // spatial grid for props
+    static constexpr float kCell = 64.0f;
+    static constexpr int kGrid = (int)(kWorldSize / kCell);
+    std::vector<std::vector<int>> grid;
+    std::vector<Vec2> riverPath;
+};
+extern World g_world;

@@ -1,0 +1,326 @@
+// SUNDOWN RIDGE - entry point and frame loop.
+#include "Game.h"
+#include "Ui.h"
+#include <shellapi.h>
+
+static void HandleResize() {
+    if (g_platform.resized && !g_platform.minimized && g_platform.width > 0 && g_platform.height > 0) {
+        g_platform.resized = false;
+        g_gfx.Resize(g_platform.width, g_platform.height);
+        g_renderer.OnResize();
+    }
+}
+
+// Renders one loading-screen frame (UI only) while the world is being built.
+static void LoadingFrame(float progress, const char* text) {
+    g_platform.Pump();
+    HandleResize();
+    g_game.loadProgress = progress;
+    g_game.loadText = text;
+    g_gfx.BeginFrame();
+    g_renderer.uiVerts.clear();
+    g_game.DrawHud();
+    g_renderer.RenderUiOnly(Vec3(0.02f, 0.015f, 0.01f));
+    g_gfx.EndFrame(true);
+}
+
+
+// Scripted tour for automated testing: drives the game with injected input and
+// writes screenshots at each beat.  Run with --tour.
+static void Tour(float t, float prevT) {
+    Game& G = g_game;
+    Input& in = g_platform.in;
+    auto at = [&](float x) { return prevT < x && t >= x; };
+    auto shot = [&](const char* what) { LOG("TOUR shot: %s", what); g_renderer.RequestScreenshot(); };
+    auto place = [&](const Vec3& p, float yaw, bool mounted) {
+        G.pl.pos = p; G.pl.pos.y = g_world.Height(p.x, p.z); G.pl.yaw = yaw; G.pl.vel = Vec3();
+        G.horse.a.pose.pos = G.pl.pos + Vec3(cosf(yaw) * 2.5f, 0, -sinf(yaw) * 2.5f);
+        G.horse.a.pose.pos.y = g_world.Height(G.horse.a.pose.pos.x, G.horse.a.pose.pos.z);
+        G.horse.a.pose.yaw = yaw; G.pl.mounted = mounted; G.horse.speed = 0;
+        G.camYaw = yaw; G.camSmoothTarget = G.PlayerHead();
+    };
+    if (at(3)) G.NewGame();
+    if (at(8)) shot("town on foot");
+    if (at(9)) { in.key['E'] = true; }
+    if (t > 10 && t < 17) { in.key['W'] = true; if (fmodf(t, 1.0f) < 0.05f) in.key[VK_SHIFT] = true; }
+    if (at(16)) shot("riding");
+    if (at(17.5f)) {
+        const Place& c = g_world.places[G.camps[0].place];
+        Vec3 from = c.pos + Vec3(0, 0, 70);
+        G.env.timeOfDay = 17.9f;
+        place(from, atan2f(c.pos.x - from.x, c.pos.z - from.z), false);
+        G.camPitch = 0.05f;
+    }
+    if (at(22)) shot("outlaw camp");
+    if (t > 22.5f && t < 26) { in.mouse[1] = true; }
+    if (at(23.5f)) in.mouse[0] = true;
+    if (at(25.5f)) shot("gunfight");
+    if (at(26.5f)) {
+        Vec3 p = g_game.RandomLandPoint(Vec3(-900, 0, 300), 0, 200);
+        G.env.timeOfDay = 9.5f;
+        place(p, 0.3f, false);
+        G.pl.crouch = true; G.SpawnHerd(SP_DEER, p + YawToDir(0.45f) * 16, 3);
+        G.SpawnHerd(SP_BISON, p + YawToDir(0.1f) * 34, 4); G.SpawnHerd(SP_WOLF, p + YawToDir(0.75f) * 26, 2); for (auto& a : G.animals) if (a.sp == SP_WOLF) a.state = AS_GRAZE;
+    }
+    if (at(28.2f)) shot("wildlife");
+    if (at(31)) in.key['M'] = true;
+    if (at(33)) shot("map");
+    if (at(34)) in.key[VK_ESCAPE] = true;
+    if (at(35)) { place(G.TownPoint(-66, 13), g_world.townYaw - PI * 0.5f, false); G.OpenShop(SHOP_STORE); }
+    if (at(37)) shot("store");
+    if (at(38)) { G.screen = SCR_NONE; G.env.timeOfDay = 17.4f;
+        for (size_t i = 0; i < g_world.places.size(); i++) if (g_world.places[i].name == "Mirror Lake Overlook") { const Place& v = g_world.places[i];
+            place(v.pos - YawToDir(v.viewYaw) * 12, v.viewYaw, false); break; } }
+    if (at(42.5f)) shot("vista");
+    if (at(46)) { G.vistaPlace = -1; G.env.timeOfDay = 21.3f; place(G.TownPoint(-120, 0), g_world.townYaw + PI * 0.5f, false); G.camPitch = 0.02f; }
+    if (at(50)) shot("town at night");
+    if (at(51)) in.key[VK_ESCAPE] = true;
+    if (at(52.5f)) shot("pause");
+}
+
+// Model viewer for testing (--models): poses people and animals in the main street
+// and photographs them close up with the photo-mode camera.
+static int g_modelScene = -1;
+static int g_modelFirst = 0, g_modelCount = 18;   // --models-from N: start at scene N
+static float g_modelT = 0;
+static Outfit g_mo[3];
+static Vec3 ModelPt(float along, float side) { Vec3 p = g_game.TownPoint(-20 + along, side); p.y = g_world.Height(p.x, p.z); return p; }
+static float ModelYawAlong() { Vec3 d = ModelPt(1, 0) - ModelPt(0, 0); return atan2f(d.x, d.z); }
+static void ModelLook(const Vec3& eye, const Vec3& target, float fov) {
+    Game& G = g_game;
+    G.state = GS_PHOTO;
+    Vec3 d = Normalize(target - eye);
+    G.photoPos = eye; G.photoYaw = atan2f(d.x, d.z); G.photoPitch = -asinf(d.y); G.photoFov = fov;
+    G.photoHud = false; G.photoLetterbox = false;
+}
+static void Models(float t, float prevT) {
+    Game& G = g_game;
+    auto at = [&](float x) { return prevT < x && t >= x; };
+    g_modelT = t;
+    if (at(3)) G.NewGame();
+    if (at(4)) {
+        G.npcs.clear(); G.animals.clear();
+        G.env.timeOfDay = 15.5f;
+        G.pl.pos = ModelPt(0, -30); G.pl.mounted = false;
+        G.horse.a.pose.pos = ModelPt(3, -30);
+        Rng r(77);
+        g_mo[0] = G.pl.outfit;
+        g_mo[1] = G.RandomOutfit(r, ROLE_OUTLAW); g_mo[1].hasBandana = true; g_mo[1].hasCoat = false; g_mo[1].hatStyle = 2; g_mo[1].beard = false;
+        g_mo[2] = G.RandomOutfit(r, ROLE_TOWN); g_mo[2].hatStyle = 1; g_mo[2].hasCoat = true; g_mo[2].beard = false;
+    }
+    const float start = 5, hold = 3;
+    if (t >= start) {
+        int sc = g_modelFirst + (int)((t - start) / hold);
+        if (sc != g_modelScene) g_modelScene = sc;
+        float st = start + (sc - g_modelFirst) * hold;
+        if (at(st + hold - 0.3f)) { LOG("MODELS shot %d", sc); g_renderer.RequestScreenshot(); }
+    }
+    G.env.timeOfDay = 15.5f;
+    float ya = ModelYawAlong();
+    Vec3 up(0, 1, 0);
+    switch (g_modelScene) {
+    case 0: ModelLook(ModelPt(0.25f, -1.25f) + up * 1.72f, ModelPt(0, 0) + up * 1.68f, 32); break;
+    case 1: ModelLook(ModelPt(0, -4.6f) + up * 1.15f, ModelPt(0, 0) + up * 0.95f, 42); break;
+    case 2: ModelLook(ModelPt(2.2f, -3.6f) + up * 1.3f, ModelPt(0, 0) + up * 0.95f, 42); break;
+    case 3: ModelLook(ModelPt(0, -5.6f) + up * 1.5f, ModelPt(0, 0) + up * 1.15f, 46); break;
+    case 4: ModelLook(ModelPt(1.9f, -1.8f) + up * 1.9f, ModelPt(1.0f, 0) + up * 1.55f, 40); break;
+    case 5: ModelLook(ModelPt(0.8f, -9.0f) + up * 1.4f, ModelPt(0.8f, 0) + up * 0.9f, 55); break;
+    case 6: ModelLook(ModelPt(0, -6.0f) + up * 1.4f, ModelPt(0, 0) + up * 1.2f, 50); break;
+    case 7: ModelLook(ModelPt(-2.5f, -2.6f) + up * 0.9f, ModelPt(-4.0f, 0) + up * 0.7f, 45); break;
+    case 8: ModelLook(ModelPt(-0.6f, 1.6f) + up * 1.75f, ModelPt(0, 0) + up * 1.55f, 38); break;   // back view of rider/coat
+    case 9: ModelLook(ModelPt(0.1f, -0.9f) + up * 1.78f, ModelPt(0, 0) + up * 1.76f, 30); break;   // bare-head portrait
+    case 10: ModelLook(ModelPt(-0.9f, -0.15f) + up * 1.78f, ModelPt(0, 0) + up * 1.76f, 30); break; // profile
+    case 11: ModelLook(ModelPt(-40.0f, -4.0f) + up * 1.7f, ModelPt(-20.0f, 12.0f) + up * 3.5f, 55); break; // street: saloon, bank
+    case 12: ModelLook(ModelPt(30.0f, -3.0f) + up * 1.7f, ModelPt(36.0f, -14.0f) + up * 3.0f, 55); break; // house + bank across
+    case 13: ModelLook(ModelPt(-25.0f, 4.5f) + up * 1.7f, ModelPt(-19.0f, 12.0f) + up * 2.6f, 50); break;  // close: bank wall
+    case 14: ModelLook(ModelPt(32.5f, -8.0f) + up * 1.6f, ModelPt(36.5f, -14.0f) + up * 2.0f, 50); break;  // close: cabin
+    case 15: ModelLook(ModelPt(0.5f, -9.5f) + up * 1.5f, ModelPt(0.5f, 0) + up * 0.9f, 55); break;          // wild horses
+    case 16: ModelLook(ModelPt(2.6f, -2.9f) + up * 1.7f, ModelPt(0.2f, 0) + up * 1.25f, 42); break;          // Juniper close
+    case 17: ModelLook(ModelPt(0.5f, -6.5f) + up * 1.6f, ModelPt(0.5f, 0) + up * 0.7f, 50); break;           // a horse falling
+    default: break;
+    }
+    (void)ya;
+}
+static void DrawModelScene() {
+    if (g_modelScene < 0 || (g_modelScene > 10 && g_modelScene < 15)) return;
+    Renderer& r = g_renderer;
+    float t = g_modelT, ya = ModelYawAlong();
+    Vec3 toCam = ModelPt(0, -1) - ModelPt(0, 0);
+    float yc = atan2f(toCam.x, toCam.z);
+    auto human = [&](const Vec3& p, float yaw, int o, float speed, int weapon, bool aim) {
+        HumanPose hp; hp.pos = p; hp.yaw = yaw; hp.speed = speed; hp.walkPhase = t * (speed > 0 ? 2.2f + speed : 0); hp.weapon = weapon; hp.aiming = aim;
+        g_chars.DrawHuman(r, hp, g_mo[o], 0, nullptr, 5);
+    };
+    HorseLook bay; bay.coat = Vec3(0.30f, 0.15f, 0.07f); bay.mane = Vec3(0.04f, 0.03f, 0.025f); bay.socksOn = true; bay.blaze = true;
+    auto quad = [&](Species sp, const Vec3& p, float yaw, float speed, bool saddled, bool antl, HorseLook look) {
+        QuadPose q; q.pos = p; q.yaw = yaw; q.speed = speed; q.phase = t * (speed > 7 ? 1.9f : (speed > 0 ? 1.1f : 0)); q.saddled = saddled;
+        return g_chars.DrawQuadruped(r, sp, q, look, 0, nullptr, 6, antl);
+    };
+    HorseLook deer; deer.coat = Vec3(0.36f, 0.22f, 0.12f);
+    HorseLook elk; elk.coat = Vec3(0.42f, 0.30f, 0.18f);
+    HorseLook bison; bison.coat = Vec3(0.20f, 0.12f, 0.07f); bison.mane = Vec3(0.09f, 0.06f, 0.04f);
+    HorseLook wolf; wolf.coat = Vec3(0.34f, 0.31f, 0.27f);
+    switch (g_modelScene) {
+    case 9: case 10: {
+        Outfit o = g_mo[0]; o.hasHat = false; o.beard = g_modelScene == 10;
+        HumanPose hp; hp.pos = ModelPt(0, 0); hp.yaw = yc; g_chars.DrawHuman(r, hp, o, 0, nullptr, 2);
+        break;
+    }
+    case 0: case 1: case 8:
+        human(ModelPt(0, 0), yc, 0, 0, 1, false);
+        human(ModelPt(-1.2f, 0), yc, 1, 0, 1, false);
+        human(ModelPt(1.2f, 0), yc, 2, 0, 0, false);
+        break;
+    case 2:
+        human(ModelPt(-1.0f, 0), ya, 0, 1.6f, 1, false);
+        { HumanPose hp; hp.pos = ModelPt(0.8f, 0); hp.yaw = yc + 0.9f; hp.weapon = 1; hp.aiming = true; g_chars.DrawHuman(r, hp, g_mo[1], 0, nullptr, 5); }
+        human(ModelPt(2.2f, 0.6f), ya + PI, 2, 4.5f, 0, false);
+        break;
+    case 3: case 4: {
+        Mat4 f = quad(SP_HORSE, ModelPt(0, 0), ya, 0, true, false, bay);
+        HumanPose hp; hp.pos = ModelPt(0, 0); hp.yaw = ya; hp.riding = true; hp.weapon = 1;
+        if (g_modelScene == 3) g_chars.DrawHuman(r, hp, g_mo[0], 0, nullptr, 5, &f);
+        break;
+    }
+    case 5: case 7:
+        quad(SP_DEER, ModelPt(-4.5f, 0), ya, 0, false, true, deer);
+        quad(SP_ELK, ModelPt(-1.2f, 0.5f), ya, 0, false, true, elk);
+        quad(SP_BISON, ModelPt(2.6f, 0.4f), ya, 0, false, false, bison);
+        quad(SP_WOLF, ModelPt(6.0f, 0), ya, 1.5f, false, false, wolf);
+        break;
+    case 15: {   // a wild band: grazing, walking, galloping; solid coats dyed, one paint
+        static const Vec3 coats[] = {Vec3(0.42f, 0.25f, 0.13f), Vec3(0.12f, 0.09f, 0.07f), Vec3(0.75f, 0.68f, 0.58f)};
+        for (int i = 0; i < 4; i++) {
+            HorseLook l; l.coat = coats[i % 3]; l.mane = l.coat * 0.45f; l.blaze = i == 3;
+            QuadPose q; q.pos = ModelPt(-4.0f + i * 2.9f, i == 1 ? 1.5f : 0.0f); q.yaw = ya + (i == 2 ? PI : 0);
+            q.speed = i == 1 ? 1.6f : (i == 2 ? 12.0f : 0.0f); q.phase = t * (q.speed > 7 ? 1.9f : 0.75f); q.headLow = i == 0 ? 1.0f : 0.0f;
+            g_chars.DrawQuadruped(r, SP_HORSE, q, l, 0, nullptr, 8, false);
+        }
+        break;
+    }
+    case 17: {   // death clip: mid-fall and down
+        for (int i = 0; i < 2; i++) {
+            HorseLook l; l.coat = Vec3(0.42f, 0.25f, 0.13f); l.mane = l.coat * 0.45f;
+            QuadPose q; q.pos = ModelPt(-1.5f + i * 3.6f, 0); q.yaw = ya; q.death = i ? 1.0f : 0.45f;
+            g_chars.DrawQuadruped(r, SP_HORSE, q, l, 0, nullptr, 8, false);
+        }
+        break;
+    }
+    case 16: {   // Juniper walking, saddled, no rider
+        QuadPose q; q.pos = ModelPt(0, 0); q.yaw = ya; q.speed = 1.6f; q.phase = t * 0.75f; q.saddled = true;
+        g_chars.DrawQuadruped(r, SP_HORSE, q, bay, 0, nullptr, 4, false);
+        break;
+    }
+    case 6: {
+        Mat4 f = quad(SP_HORSE, ModelPt(0, 0), ya, 12, true, false, bay);
+        HumanPose hp; hp.pos = ModelPt(0, 0); hp.yaw = ya; hp.riding = true; hp.rideBounce = 0;
+        g_chars.DrawHuman(r, hp, g_mo[0], 0, nullptr, 5, &f);
+        break;
+    }
+    }
+}
+
+int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
+    LogInit("SundownRidge.log");
+    LOG("Sundown Ridge starting");
+    // optional: --shots file.txt runs an automated screenshot tour (used for testing)
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    bool tour = false, models = false, maximize = false;
+    for (int i = 1; i < argc; i++) {
+        if (wcscmp(argv[i], L"--tour") == 0) tour = true;
+        if (wcscmp(argv[i], L"--models") == 0) models = true;
+        if (wcscmp(argv[i], L"--skin-debug") == 0 && i + 1 < argc) g_renderer.skinDebug = _wtoi(argv[++i]);
+        if (wcscmp(argv[i], L"--models-from") == 0 && i + 1 < argc) { models = true; g_modelFirst = _wtoi(argv[++i]); }
+        if (wcscmp(argv[i], L"--max") == 0) maximize = true;
+    }
+
+    if (!g_platform.Init("Sundown Ridge", 1600, 900)) Fatal("Could not create the window.");
+    if (maximize) { ShowWindow(g_platform.hwnd, SW_MAXIMIZE); g_platform.Pump(); }
+    g_gfx.Init(g_platform.hwnd, g_platform.width, g_platform.height);
+    g_renderer.Init();
+    g_ui.Init();
+    g_audio.Init();
+    g_game.state = GS_LOADING;
+    LoadingFrame(0.0f, "Preparing the frontier");
+
+    double t0 = g_platform.Now();
+    g_world.BuildMeshes(g_renderer);
+    g_chars.BuildMeshes(g_renderer);
+    LoadingFrame(0.03f, "Shaping the land");
+    g_world.Generate(1234, [](float p, const char* s) { LOG("gen %.0f%% %s", p * 100, s); LoadingFrame(p * 0.95f, s); });
+    g_renderer.FinalizeMeshes();
+    g_renderer.SetWorld(&g_world);
+    LOG("World ready in %.2f s", g_platform.Now() - t0);
+    LoadingFrame(1.0f, "Saddling up");
+    g_game.Init();
+
+    double last = g_platform.Now();
+    double fpsTimer = 0; int fpsFrames = 0;
+    double cpuUpd = 0, cpuWait = 0, cpuRec = 0, cpuPresent = 0;
+    float autoT = 0;
+    while (!g_platform.quit && !g_game.quitRequested) {
+        g_platform.Pump();
+        HandleResize();
+        if (g_platform.minimized) { Sleep(30); g_platform.EndFrame(); continue; }
+        double now = g_platform.Now();
+        float dt = (float)(now - last);
+        last = now;
+
+        if (tour) {
+            float prev = autoT;
+            autoT += std::min(dt, 0.05f);
+            if (prev < 2 && autoT >= 2) g_renderer.RequestScreenshot();   // title screen
+            Tour(autoT, prev);
+            if (autoT > 55) break;
+        }
+        if (models) {
+            float prev = autoT;
+            autoT += std::min(dt, 0.05f);
+            Models(autoT, prev);
+            if (autoT > 5 + (g_modelCount - g_modelFirst) * 3 + 0.5f) break;
+        }
+
+        double c0 = g_platform.Now();
+        g_game.Update(dt);
+        double c1 = g_platform.Now();
+        g_gfx.BeginFrame();
+        double c2 = g_platform.Now();
+        g_renderer.BeginFrame(g_game.cam, g_game.env);
+        g_world.DrawProps(g_renderer, g_game.cam, g_renderer.settings.treeDistance);
+        g_game.Draw();
+        if (models) DrawModelScene();
+        g_game.DrawHud();
+        g_renderer.drawUi = !g_game.hideUiThisFrame;
+        g_renderer.Render();
+        double c3 = g_platform.Now();
+        g_gfx.EndFrame(g_renderer.settings.vsync);
+        double c4 = g_platform.Now();
+        cpuUpd += c1 - c0; cpuWait += c2 - c1; cpuRec += c3 - c2; cpuPresent += c4 - c3;
+        g_renderer.AfterPresent();
+        g_platform.EndFrame();
+        if (tour) { auto& in = g_platform.in; in.key['E'] = in.key['W'] = in.key[VK_SHIFT] = in.key['M'] = in.key[VK_ESCAPE] = false; in.mouse[0] = in.mouse[1] = false; }
+
+        fpsTimer += dt; fpsFrames++;
+        if (fpsTimer > 10) {
+            LOG("fps %.1f  instances %d  draws %d  npcs %zu  animals %zu  particles %zu", fpsFrames / fpsTimer, g_renderer.stats_instances,
+                g_renderer.stats_draws, g_game.npcs.size(), g_game.animals.size(), g_game.particles.size());
+            double k = 1000.0 / fpsFrames;
+            LOG("  cpu ms: update %.1f  waitGpu %.1f  record %.1f  present %.1f | gpu %.1f ms at %ux%u", cpuUpd * k, cpuWait * k, cpuRec * k, cpuPresent * k,
+                g_gfx.gpuMs, g_renderer.SceneW(), g_renderer.SceneH());
+            char buf[512]; int n = 0;
+            for (u32 i = 0; i < g_gfx.passCount && n < 480; i++) n += snprintf(buf + n, sizeof buf - n, " %s %.1f", g_gfx.passName[i], g_gfx.passMs[i]);
+            LOG("  gpu passes:%s", buf);
+            cpuUpd = cpuWait = cpuRec = cpuPresent = 0;
+            fpsTimer = 0; fpsFrames = 0;
+        }
+    }
+    if (g_game.state == GS_PLAY) g_game.SaveGame();
+    g_game.SaveSettings();
+    g_gfx.WaitIdle();
+    g_audio.Shutdown();
+    g_renderer.Shutdown();
+    g_gfx.Shutdown();
+    LOG("Goodbye");
+    return 0;
+}

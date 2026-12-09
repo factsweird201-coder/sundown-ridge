@@ -1,0 +1,271 @@
+// ===================================================================== terrain
+// Quadtree patches (one shared 33x33 grid + skirts) displaced by the height
+// texture. All surface detail is computed per pixel from the height field,
+// the biome map and procedural noise.
+
+struct VIn { float3 pos : POSITION; float3 nrm : NORMAL; float4 col : COLOR; };
+struct VOut
+{
+    float4 pos : SV_Position;
+    float3 wpos : TEXCOORD0;
+    float  skirt : TEXCOORD1;
+};
+
+float3 PatchWorld(VIn v, float4 p, out float skirt)
+{
+    float2 xz = p.xy + v.pos.xz * p.z;
+    float h = TerrainHeight(xz);
+    skirt = v.pos.y;
+    h -= v.pos.y * (2.0 + p.z * 0.02);
+    return float3(xz.x, h, xz.y);
+}
+
+VOut TerrainVS(VIn v, float4 patch : PATCH)
+{
+    VOut o;
+    float sk;
+    o.wpos = PatchWorld(v, patch, sk);
+    o.skirt = sk;
+    o.pos = mul(float4(o.wpos, 1), viewProj);
+    return o;
+}
+
+float4 TerrainShadowVS(VIn v, float4 patch : PATCH) : SV_Position
+{
+    float sk;
+    float3 w = PatchWorld(v, patch, sk);
+    float4x4 m = float4x4(dp0, dp1, dp2, dp3);
+    return mul(float4(w, 1), m);
+}
+
+float3 DetailNormal(float2 xz, float3 N, float dist, float rockiness)
+{
+    // perturb with multi-scale noise gradients (fade out with distance)
+    float e = 0.02;
+    float2 uv1 = xz / 37.0, uv2 = xz / 6.3, uv3 = xz / 1.7;
+    float a1 = NoiseP(uv1), b1 = NoiseP(uv1 + float2(e, 0)), c1 = NoiseP(uv1 + float2(0, e));
+    float a2 = NoiseGP(uv2), b2 = NoiseGP(uv2 + float2(e, 0)), c2 = NoiseGP(uv2 + float2(0, e));
+    float2 g = float2(b1 - a1, c1 - a1) * (0.8 + rockiness * 1.5) + float2(b2 - a2, c2 - a2) * (0.35 + rockiness) * saturate(1 - dist / 220.0);
+    float a3 = NoiseP(uv3), b3 = NoiseP(uv3 + float2(e, 0)), c3 = NoiseP(uv3 + float2(0, e));
+    g += float2(b3 - a3, c3 - a3) * 0.25 * saturate(1 - dist / 60.0);
+    float3 T = normalize(float3(1, 0, 0) - N * N.x), B = normalize(cross(T, N));
+    return normalize(N - (T * g.x + B * g.y) * 2.2 * saturate(1.2 - dist / 2500.0));
+}
+
+float3 TerrainAlbedo(float3 P, float3 N, float4 bio, float dist, out float rockW, out float spec)
+{
+    float slope = 1 - N.y;
+    float n1 = FbmTexP(P.xz / 90.0), n2 = NoiseP(P.xz / 13.0), n3 = NoiseGP(P.xz / 3.1);
+    float desert = bio.r, forest = bio.g, meadow = bio.b, road = bio.a;
+    float water = worldInfo.z;
+
+    // --- base ground colours
+    float3 prairie = lerp(float3(0.42, 0.36, 0.17), float3(0.30, 0.34, 0.13), n1);           // golden dry grass
+    float3 lush = lerp(float3(0.17, 0.27, 0.08), float3(0.26, 0.33, 0.11), n2);              // green meadow
+    float3 grass = lerp(prairie, lush, saturate(meadow * 1.2));
+    float3 floorF = lerp(float3(0.13, 0.12, 0.07), float3(0.20, 0.16, 0.09), n2);            // needles / forest floor
+    grass = lerp(grass, floorF, saturate(forest * 1.3 - 0.2));
+    float3 sand = lerp(float3(0.62, 0.42, 0.27), float3(0.70, 0.52, 0.34), n2);              // desert sand
+    float3 ground = lerp(grass, sand, saturate(desert * 1.4 - 0.15));
+    ground *= 0.85 + 0.3 * n3;
+
+    // --- rock (layered sandstone in the badlands, granite elsewhere)
+    // cliff faces: sample noise in a vertical plane so it doesn't smear into streaks
+    float2 vuv = float2(P.x + P.z, P.y * 1.4);
+    float vn1 = FbmTexP(vuv / 70.0), vn2 = NoiseP(vuv / 9.0);
+    float steep = saturate(slope * 2.2 - 0.4);
+    float rn1 = lerp(n1, vn1, steep), rn2 = lerp(n2, vn2, steep);
+    // irregular sedimentary bands: a 1D noise lookup along height (warped by the cliff noise), so beds
+    // vary in thickness instead of repeating like a sine; it fades to its mean before it can alias
+    float bandU = P.y / 23.0 + rn1 * 0.9;
+    float baa = saturate(1 - fwidth(bandU) * 6.0);
+    float strata = lerp(0.5, tNoise.SampleLevel(sWrap, float2(bandU * 0.25, 0.37), 0).r, baa);
+    float strata2 = lerp(0.5, tNoise.SampleLevel(sWrap, float2(bandU * 1.1, 0.71), 0).g, baa * baa);
+    float3 redRock = lerp(float3(0.52, 0.25, 0.13), float3(0.72, 0.42, 0.24), saturate(strata * 1.6 - 0.3)) * (0.88 + 0.18 * strata2);
+    float3 greyRock = lerp(float3(0.27, 0.26, 0.25), float3(0.42, 0.40, 0.37), rn2) * (0.92 + 0.12 * strata2);
+    float3 rock = lerp(greyRock, redRock, saturate(desert * 1.6 - 0.2));
+    rockW = saturate((slope - 0.28 + (rn2 - 0.5) * 0.18) * 7.0);
+    float3 c = lerp(ground, rock, rockW);
+
+    // --- snow on high ground, clinging less to steep faces
+    float snowLine = 500.0 + n1 * 90.0;
+    float snow = saturate((P.y - snowLine) / 60.0) * saturate((0.5 - slope) * 4.0 + (P.y - snowLine) / 500.0);
+    c = lerp(c, float3(0.86, 0.89, 0.94), snow);
+
+    // --- wet banks and lake bed
+    float shore = saturate(1 - (P.y - water) / 2.5);
+    c = lerp(c, c * float3(0.55, 0.52, 0.48), shore * 0.8);
+    float under = saturate((water - P.y) / 3.0);
+    c = lerp(c, float3(0.20, 0.18, 0.13), under * 0.7);
+
+    // --- dirt roads with wheel ruts
+    float rx = n3 * 30.0, raa = saturate(1 - fwidth(rx) / 2.5);
+    float ruts = 1 - 0.18 * lerp(0.32, saturate(sin(rx)), raa * raa);
+    float3 roadC = lerp(float3(0.42, 0.33, 0.22), float3(0.50, 0.40, 0.27), n2) * ruts;
+    c = lerp(c, roadC, saturate(road * 1.5) * (1 - rockW * 0.7) * (1 - snow));
+
+    // --- distant forests read as darker canopy
+    c = lerp(c, float3(0.07, 0.11, 0.05) * (0.8 + 0.4 * n1), saturate(forest - 0.25) * saturate((dist - 500.0) / 900.0) * (1 - snow) * (1 - rockW * 0.5) * 0.85);
+
+    spec = snow * 0.25 + shore * 0.3;
+    return c;
+}
+
+// ---- photoscanned layers (tMatA/tMatB layers 7..15, see tools/convert_textures.py)
+// Each layer is sampled as a detail ratio against its own average colour and multiplied onto the
+// procedural biome colour, so the macro palette (golden prairie, red badlands) stays art-directed
+// while the micro surface is real soil, stones, needles and rock.
+struct TLayer { float3 alb; float2 n; float rough; float ao; };
+static const float3 kLayerAvg[9] = {
+    float3(0.451, 0.387, 0.188),   // 7  aerial_grass_rock
+    float3(0.530, 0.488, 0.423),   // 8  dry_ground_01
+    float3(0.251, 0.226, 0.213),   // 9  aerial_mud_1
+    float3(0.499, 0.336, 0.204),   // 10 cliff_side
+    float3(0.320, 0.310, 0.124),   // 11 rocky_terrain_02
+    float3(0.400, 0.249, 0.184),   // 12 red_laterite_soil_stones
+    float3(0.649, 0.649, 0.657),   // 13 snow_02
+    float3(0.578, 0.441, 0.308),   // 14 gravelly_sand
+    float3(0.530, 0.397, 0.267)};  // 15 forest_leaves_04
+float3 LayerAvgLin(int layer)
+{
+    float3 a = 0.5;
+    [unroll] for (int k = 0; k < 9; k++) if (layer == k + 7) a = kLayerAvg[k];
+    return pow(a, 2.2);
+}
+TLayer SampleLayer(int layer, float2 uv, float2 gx, float2 gy)
+{
+    TLayer t;
+    // explicit LOD (array SampleGrad is not accepted by this compiler); slight anisotropy bias
+    float2 dx = gx * 1024.0, dy = gy * 1024.0;
+    float lmax = max(dot(dx, dx), dot(dy, dy)), lmin = min(dot(dx, dx), dot(dy, dy));
+    float lod = 0.5 * log2(max(max(sqrt(lmax * lmin), lmax * 0.0625), 1e-8));
+    float4 a = tMatA.SampleLevel(sWrap, float3(uv, layer), lod);
+    float4 b = tMatB.SampleLevel(sWrap, float3(uv, layer), lod);
+    t.alb = a.rgb / LayerAvgLin(layer);
+    t.n = b.xy * 2 - 1;
+    t.rough = b.z;
+    t.ao = a.a;
+    return t;
+}
+void AddLayer(inout TLayer acc, TLayer t, float w)
+{
+    acc.alb += t.alb * w; acc.n += t.n * w; acc.rough += t.rough * w; acc.ao += t.ao * w;
+}
+// two tiling scales cross-faded with distance hide repetition up close and far away
+TLayer GroundLayer(int layer, float2 xz, float tile, float dist)
+{
+    float2 uv = xz / tile;
+    float2 gx = ddx(uv), gy = ddy(uv);
+    float far = saturate((dist - 60.0) / 140.0);
+    TLayer r = (TLayer)0;
+    if (far < 0.999) AddLayer(r, SampleLayer(layer, uv, gx, gy), 1 - far);
+    if (far > 0.001)
+    {
+        float2 uv2 = uv * 0.23 + 0.37;
+        AddLayer(r, SampleLayer(layer, uv2, gx * 0.23, gy * 0.23), far);
+    }
+    return r;
+}
+// triplanar for cliffs: X and Z projections plus a top projection
+TLayer RockLayer(int layer, float3 P, float3 N, float tile, out float3 nW)
+{
+    float3 bw = pow(abs(N), 4.0); bw /= dot(bw, 1);
+    float2 ux = P.zy / tile, uy = P.xz / tile, uz = P.xy / tile;
+    TLayer r = (TLayer)0;
+    nW = 0;
+    if (bw.x > 0.02) { TLayer t = SampleLayer(layer, ux, ddx(ux), ddy(ux)); AddLayer(r, t, bw.x);
+                       nW += float3(0, -t.n.y, t.n.x * sign(N.x)) * bw.x; }
+    if (bw.y > 0.02) { TLayer t = SampleLayer(layer, uy, ddx(uy), ddy(uy)); AddLayer(r, t, bw.y);
+                       nW += float3(t.n.x, 0, -t.n.y) * bw.y; }
+    if (bw.z > 0.02) { TLayer t = SampleLayer(layer, uz, ddx(uz), ddy(uz)); AddLayer(r, t, bw.z);
+                       nW += float3(-t.n.x * sign(N.z), -t.n.y, 0) * bw.z; }
+    return r;
+}
+
+float4 TerrainPS(VOut i) : SV_Target
+{
+    float3 P = i.wpos;
+    if (misc.w > 0.5 && P.y < worldInfo.z - 0.2) discard;   // planar reflection clip
+    float dist = length(P - camPos.xyz);
+    float texel = worldInfo.w;
+    float3 Ng = TerrainNormal(P.xz, texel);
+    float4 bio = BiomeAt(P.xz);
+    float rockW, spec;
+    float3 albedo = TerrainAlbedo(P, Ng, bio, dist, rockW, spec);
+    float3 N = DetailNormal(P.xz, Ng, dist, rockW);
+    float texAO = 1, specPow = 24.0;
+    if (lightInfo.y > 0.5 && dist < 2600.0)
+    {
+        float slope = 1 - Ng.y;
+        float n2 = NoiseP(P.xz / 13.0), n1 = FbmTexP(P.xz / 90.0);
+        float desert = saturate(bio.r * 1.4 - 0.15), forest = saturate(bio.g * 1.3 - 0.2), road = saturate(bio.a * 1.5);
+        float water = worldInfo.z;
+        float shore = saturate(1 - (P.y - water) / 2.5);
+        float snowLine = 500.0 + n1 * 90.0;
+        float snow = saturate((P.y - snowLine) / 60.0) * saturate((0.5 - slope) * 4.0 + (P.y - snowLine) / 500.0);
+        // ground weights
+        float wGrass = (1 - desert) * (1 - forest);
+        float dryPatch = smoothstep(0.55, 0.75, n2 + n1 * 0.3) * (1 - bio.b);
+        float wDry = wGrass * dryPatch * 0.8;
+        wGrass -= wDry;
+        float wForest = forest * (1 - desert);
+        float sandMix = smoothstep(0.4, 0.7, n2);
+        float wDesert = desert * (1 - sandMix * 0.6);
+        float wSand = desert * sandMix * 0.6;
+        float wMud = shore;
+        float wScree = saturate((slope - 0.16) * 8.0) * (1 - rockW);
+        TLayer g = (TLayer)0;
+        float gsum = 0;
+        float wRoad = road * (1 - rockW * 0.7) * (1 - snow);
+        // normalised blend of the ground layers (each skipped when it does not contribute)
+        float ws[7] = {wGrass, wDry, wForest, wDesert, wSand + wRoad, wMud, wScree};
+        int   ls[7] = {7, 8, 15, 12, 14, 9, 11};
+        float tl[7] = {4.5, 5.0, 3.2, 5.0, 3.5, 4.0, 6.0};
+        [loop] for (int k = 0; k < 7; k++)
+        {
+            float w = saturate(ws[k]);
+            if (w > 0.02) { AddLayer(g, GroundLayer(ls[k], P.xz, tl[k], dist), w); gsum += w; }
+        }
+        g.alb /= max(gsum, 1e-3); g.n /= max(gsum, 1e-3); g.rough /= max(gsum, 1e-3); g.ao /= max(gsum, 1e-3);
+        if (gsum < 0.02) { g.alb = 1; g.n = 0; g.rough = 0.9; g.ao = 1; }
+        float3 nGround = float3(g.n.x, 0, -g.n.y);
+        // cliffs
+        if (rockW > 0.02)
+        {
+            float3 nR;
+            TLayer r = RockLayer(10, P, Ng, 9.0, nR);
+            // height-aware blend: rock pokes through the soil along its own bright, raised areas
+            float hR = Luma(r.alb) * r.ao, hG = Luma(g.alb) * g.ao;
+            float rw = saturate((rockW - 0.5) * 2.0 + (hR - hG) * 0.6 + 0.5);
+            rw = smoothstep(0.0, 1.0, rw);
+            g.alb = lerp(g.alb, r.alb, rw); g.rough = lerp(g.rough, r.rough, rw); g.ao = lerp(g.ao, r.ao, rw);
+            nGround = lerp(nGround, nR, rw);
+        }
+        if (snow > 0.02)
+        {
+            TLayer sn = GroundLayer(13, P.xz, 3.0, dist);
+            g.alb = lerp(g.alb, sn.alb, snow); g.rough = lerp(g.rough, sn.rough, snow); g.ao = lerp(g.ao, 1, snow);
+            nGround = lerp(nGround, float3(sn.n.x, 0, -sn.n.y), snow);
+        }
+        // detail fades into the procedural colour far away (it averages to 1 anyway)
+        float fade = saturate(1.0 - (dist - 1400.0) / 1200.0);
+        float3 ratio = lerp(1.0, clamp(g.alb, 0.0, 3.0), fade);
+        // keep the rock and snow scans' own colours, tint the soil toward the biome palette
+        albedo *= ratio;
+        texAO = lerp(1.0, lerp(1.0, g.ao, 0.8), fade);
+        float nStr = saturate(1.0 - dist / 260.0) * 1.3;
+        N = normalize(N + nGround * nStr);
+        float rough = lerp(0.9, g.rough, fade);
+        specPow = lerp(8.0, 64.0, saturate(1.0 - rough));
+        spec = max(spec, (1.0 - rough) * 0.25);
+    }
+    // cheap cavity AO from the height field
+    float hAvg = (TerrainHeight(P.xz + float2(12, 0)) + TerrainHeight(P.xz - float2(12, 0)) + TerrainHeight(P.xz + float2(0, 12)) + TerrainHeight(P.xz - float2(0, 12))) * 0.25;
+    float ao = saturate(1 - (hAvg - P.y) * 0.035) * 0.75 + 0.25;
+    ao *= 1 - bio.g * 0.25;   // forest canopy occlusion
+    ao *= texAO;
+    float shadow = misc.w > 0.5 ? 1.0 : SunShadow(P, Ng);
+    float3 c = ShadeSurface(albedo, N, P, shadow, ao, specPow, spec, 0.1);
+    c = ApplyFog(c, P);
+    return float4(c, 1);
+}
