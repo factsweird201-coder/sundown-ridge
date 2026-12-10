@@ -1340,6 +1340,53 @@ void World::BuildMeshes(Renderer& r) {
         mb.BoxMinMax(I, Vec3(-0.05f, 0.8f, -3.6f), Vec3(0.05f, 0.9f, -2.0f), kWoodDark);   // tongue
         m.wagon = r.AddMesh(mb, "wagon");
     }
+    {   // Territorial Express stagecoach (front +z): a lacquered body slung between big wheels, driver's box up front
+        mb.Clear();
+        Mat4 I = Mat4::Identity();
+        const Vec3 lacquer(0.36f, 0.07f, 0.05f), gold(0.62f, 0.47f, 0.18f), leather(0.17f, 0.11f, 0.07f), under(0.22f, 0.16f, 0.10f);
+        auto wheel = [&](float x, float z, float r) {
+            Mat4 base = Mat4::RotationZ(PI / 2) * T(x, r, z);
+            mb.Cylinder(base, r, r, 0.09f, 14, kWoodDark, false);                        // felloe
+            mb.Cylinder(Mat4::RotationZ(PI / 2) * T(x - 0.01f, r, z), r * 0.93f, r * 0.93f, 0.11f, 14, kIron * 1.4f, false);
+            mb.Cylinder(Mat4::RotationZ(PI / 2) * T(x - 0.06f, r, z), 0.11f, 0.11f, 0.2f, 8, under, true);   // hub
+            for (int k = 0; k < 8; k++) {                                                 // spokes
+                float a = k * PI / 8;
+                mb.Box(Mat4::RotationX(a) * T(x + 0.04f, r, z), Vec3(0.025f, r * 0.9f, 0.035f), gold * 0.8f);
+            }
+        };
+        wheel(-0.98f, -1.25f, 0.78f); wheel(0.98f - 0.09f, -1.25f, 0.78f);
+        wheel(-0.92f, 1.35f, 0.56f); wheel(0.92f - 0.09f, 1.35f, 0.56f);
+        mb.BoxMinMax(I, Vec3(-0.9f, 0.70f, -1.30f), Vec3(0.9f, 0.78f, -1.20f), under);   // axles
+        mb.BoxMinMax(I, Vec3(-0.85f, 0.50f, 1.30f), Vec3(0.85f, 0.58f, 1.40f), under);
+        mb.BoxMinMax(I, Vec3(-0.08f, 0.62f, -1.6f), Vec3(0.08f, 0.76f, 1.6f), under);     // perch
+        // the body: slightly bellied box
+        mb.BoxMinMax(I, Vec3(-0.72f, 1.05f, -1.15f), Vec3(0.72f, 2.25f, 0.85f), lacquer);
+        mb.BoxMinMax(I, Vec3(-0.78f, 1.05f, -1.05f), Vec3(0.78f, 1.45f, 0.75f), lacquer * 0.85f);   // belly
+        mb.BoxMinMax(I, Vec3(-0.80f, 1.40f, -1.10f), Vec3(0.80f, 1.46f, 0.80f), gold);             // pinstripe rail
+        for (int sd = -1; sd <= 1; sd += 2) {   // windows and door panels
+            mb.BoxMinMax(I, Vec3(sd * 0.73f - 0.01f, 1.62f, -0.95f), Vec3(sd * 0.73f + 0.01f, 2.10f, -0.45f), Vec3(0.03f, 0.03f, 0.04f));
+            mb.BoxMinMax(I, Vec3(sd * 0.73f - 0.01f, 1.62f, 0.20f), Vec3(sd * 0.73f + 0.01f, 2.10f, 0.70f), Vec3(0.03f, 0.03f, 0.04f));
+            mb.BoxMinMax(I, Vec3(sd * 0.74f - 0.01f, 1.10f, -0.35f), Vec3(sd * 0.74f + 0.01f, 2.12f, 0.10f), lacquer * 1.2f);   // door
+            mb.BoxMinMax(I, Vec3(sd * 0.75f - 0.01f, 1.55f, -0.08f), Vec3(sd * 0.75f + 0.015f, 1.60f, 0.0f), gold);              // handle
+        }
+        mb.BoxMinMax(I, Vec3(-0.80f, 2.25f, -1.22f), Vec3(0.80f, 2.32f, 0.92f), kWoodDark);   // roof
+        for (int sd = -1; sd <= 1; sd += 2) mb.BoxMinMax(I, Vec3(sd * 0.76f - 0.03f, 2.32f, -1.15f), Vec3(sd * 0.76f + 0.03f, 2.48f, 0.85f), kIron * 1.5f);   // luggage rail
+        mb.Box(T(0.15f, 2.52f, -0.55f), Vec3(0.42f, 0.2f, 0.3f), kCanvas * 0.8f);              // baggage under a tarp
+        mb.Box(T(-0.3f, 2.47f, 0.25f), Vec3(0.28f, 0.15f, 0.22f), leather);
+        // rear boot and the driver's box
+        mb.BoxMinMax(I, Vec3(-0.65f, 1.05f, -1.75f), Vec3(0.65f, 1.85f, -1.15f), leather);
+        mb.BoxMinMax(I, Vec3(-0.75f, 1.55f, 0.85f), Vec3(0.75f, 1.65f, 1.55f), kWoodDark);       // footboard deck
+        mb.BoxMinMax(I, Vec3(-0.72f, 1.80f, 0.85f), Vec3(0.72f, 1.92f, 1.30f), leather);         // seat
+        mb.BoxMinMax(I, Vec3(-0.72f, 1.92f, 0.85f), Vec3(0.72f, 2.30f, 0.93f), leather * 0.9f);  // seat back
+        mb.Quad(I, Vec3(-0.72f, 1.55f, 1.55f), Vec3(0.72f, 1.55f, 1.55f), Vec3(0.72f, 1.25f, 1.95f), Vec3(-0.72f, 1.25f, 1.95f), kWoodDark);   // foot rest
+        mb.BoxMinMax(I, Vec3(-0.05f, 0.75f, 1.6f), Vec3(0.05f, 0.85f, 4.3f), under);             // tongue
+        mb.BoxMinMax(I, Vec3(-0.8f, 0.78f, 3.0f), Vec3(0.8f, 0.85f, 3.08f), under);              // whiffletree
+        mb.sway = 1.0f;   // lamps glow at dusk
+        mb.Box(T(-0.86f, 1.95f, 0.95f), Vec3(0.08f, 0.13f, 0.08f), kWindow);
+        mb.Box(T(0.86f, 1.95f, 0.95f), Vec3(0.08f, 0.13f, 0.08f), kWindow);
+        mb.sway = 0;
+        m.coach = r.AddMesh(mb, "coach");
+    }
     mb.Clear(); mb.BoxMinMax(Mat4::Identity(), Vec3(-0.08f, 0, -0.08f), Vec3(0.08f, 1.3f, 0.08f), kWoodDark);
     mb.BoxMinMax(Mat4::Identity(), Vec3(-0.06f, 0.5f, 0), Vec3(0.06f, 0.62f, 3.0f), kWoodPlank * 0.8f);
     mb.BoxMinMax(Mat4::Identity(), Vec3(-0.06f, 1.0f, 0), Vec3(0.06f, 1.12f, 3.0f), kWoodPlank * 0.8f); m.fence = r.AddMesh(mb, "fence");

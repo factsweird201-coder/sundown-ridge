@@ -4,7 +4,7 @@
 #include "Ui.h"
 
 static Input& Inp() { return g_platform.in; }
-static const float kMapSpan = 4100.0f;
+static const float kMapSpan = kPlayHalf * 2 + 200.0f;   // same span the parchment map is drawn over (World::BuildMap)
 static u32 Parch(float a = 1) { return RGBA(0.94f, 0.86f, 0.72f, a); }
 static u32 Gold(float a = 1) { return RGBA(0.92f, 0.72f, 0.28f, a); }
 static u32 Blood(float a = 1) { return RGBA(0.78f, 0.16f, 0.12f, a); }
@@ -235,15 +235,22 @@ void Game::DrawPlayHud() {
 void Game::DrawStory() {
     Ui& u = g_ui;
     if (dialogT > 0 && dialogIdx < dialog.size()) {
+        DrawCutsceneOverlay();
         const DialogLine& d = dialog[dialogIdx];
         float a = Saturate(dialogT * 5);
         float y = u.h * 0.80f;
+        if (cutActive && d.speaker.empty() && !d.text.empty()) {   // a caption: place and time
+            float ca = SmoothStep(0.4f, 1.6f, dialogT) * (1 - SmoothStep(d.dur - 1.2f, d.dur - 0.2f, dialogT));
+            u.Text(d.text, u.w / 2, u.h * 0.5f - u.S(20), u.S(54), Parch(ca), ALIGN_CENTER, FONT_TITLE);
+            u.Text("[E] Next    [Esc] Skip scene", u.w - u.S(60), u.h - u.S(150), u.S(20), Parch(0.35f), ALIGN_RIGHT);
+            return;
+        }
         u.Text(d.speaker, u.w / 2, y - u.S(46), u.S(26), d.player ? Parch(0.75f * a) : Gold(a), ALIGN_CENTER);
         float wrap = u.S(1100);
         float tw = u.TextWidth(d.text, u.S(32));
         if (tw <= wrap) u.Text(d.text, u.w / 2, y, u.S(32), Parch(a), ALIGN_CENTER);
         else u.TextWrapped(d.text, u.w / 2 - wrap / 2, y, wrap, u.S(32), Parch(a), 1.2f, ALIGN_CENTER);
-        u.Text("[E] Continue", u.w - u.S(60), u.h - u.S(150), u.S(20), Parch(0.45f), ALIGN_RIGHT);
+        u.Text(cutActive ? "[E] Next    [Esc] Skip scene" : "[E] Continue", u.w - u.S(60), u.h - u.S(150), u.S(20), Parch(0.45f), ALIGN_RIGHT);
         return;
     }
     // objective under the clock (and under the bounty, if one is active)
@@ -266,7 +273,7 @@ void Game::DrawStory() {
     }
     // chapter card
     if (cardT >= 0) {
-        float dur = chapter == 7 ? 9.0f : 7.0f;
+        float dur = chapter == kFinalChapter ? 9.0f : 7.0f;
         float a = SmoothStep(0.3f, 1.3f, cardT) * (1 - SmoothStep(dur - 1.4f, dur - 0.2f, cardT));
         float y = u.h * 0.36f;
         u.Gradient(0, y - u.S(120), u.w, u.S(330), RGBA(0, 0, 0, 0.35f * a));
@@ -274,7 +281,7 @@ void Game::DrawStory() {
         u.Text(cardTitle, u.w / 2, y, u.S(88), Gold(a), ALIGN_CENTER, FONT_TITLE);
         float lw = u.S(220) * SmoothStep(0.6f, 1.8f, cardT);
         u.Rect(u.w / 2 - lw, y + u.S(110), lw * 2, u.S(2), Parch(0.55f * a));
-        if (chapter == 7) u.Text("Thank you for playing", u.w / 2, y + u.S(126), u.S(26), Parch(0.85f * a), ALIGN_CENTER);
+        if (chapter == kFinalChapter) u.Text("Thank you for playing", u.w / 2, y + u.S(126), u.S(26), Parch(0.85f * a), ALIGN_CENTER);
         else if (!objective.empty()) u.Text(objective, u.w / 2, y + u.S(126), u.S(26), Parch(0.85f * a), ALIGN_CENTER);
     }
 }

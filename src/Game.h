@@ -31,6 +31,7 @@ struct Npc {
     QuadPose horsePose; HorseLook horseLook;
     float lostT = 0;         // lawman: time since the player was last seen
     int story = 0;   // story character id (Story.cpp), 0 = none
+    bool scripted = false;   // a cutscene actor: the scene sets its pose every frame
     // conversation (Talk.cpp)
     int town = -1, job = -1, mood = 0, persona = 0, met = 0;   // home town, staff job (Interiors.h), temperament, times greeted
     float annoy = 0, replyT = 0, talkT = 0, handsUp = 0, handsUpT = 0;
@@ -53,6 +54,7 @@ struct Animal {
     float hp = 60, timer = 0, flash = 0, deadTime = 0, speedWant = 0, biteCd = 0, soundT = 5;
     Vec3 target;
     bool antlers = false, skinned = false;
+    bool scripted = false;   // posed by a cutscene or the story (no AI)
     int herd = 0;
     std::vector<HitSphere> hits;
 };
@@ -89,6 +91,23 @@ struct Bounty {
 struct DialogLine { std::string speaker, text; bool player = false; float dur = 4; };
 
 struct MenuItem { std::string label, detail; int price = 0; bool enabled = true; int id = 0; };
+
+// people and animals of the main story (Story.cpp, Cutscene.cpp): Npc::story ids and Animal::herd tags
+enum StoryCast { ST_SHERIFF = 1, ST_MARTHA = 2, ST_ORTEGA = 3, ST_GUS = 6, ST_MOSE = 7,
+                 ACT_ELI = 101, ACT_HOLLIS, ACT_VANE, ACT_GANG1, ACT_GANG2, ACT_GANG3, ACT_MOSE, ACT_REED };
+enum StoryAnimal { TAG_DUCHESS = -77, TAG_COACH0 = -78, TAG_COACH1 = -79, TAG_DEADHORSE = -80, TAG_PROLOGUE_WOLF = 777 };
+constexpr int kFinalChapter = 9;   // 1 Whiteout .. 8 Spring Thaw, 9 = the end
+
+// One shot of a cutscene (Cutscene.cpp): a camera move, an optional line, and what the actors do
+struct CutShot {
+    float dur = 4;
+    std::string who, text; bool player = false;   // subtitle (who empty: a caption)
+    std::function<void(float t, Vec3& eye, Vec3& at, float& fov)> cam;
+    std::function<void()> start;                  // once, as the shot begins (sets the scene up absolutely, so shots can be skipped)
+    std::function<void(float t, float dt)> tick;  // every frame of the shot
+    float fadeIn = 0, fadeOut = 0;                // seconds of fade from / to black at the shot's ends
+    bool black = false;                           // the whole shot plays over black
+};
 
 struct Player {
     Vec3 pos, vel;
@@ -227,6 +246,7 @@ public:
     void UpdateTownChatter(float dt);
     std::string SmallTalk(const Npc& n, bool opener);
     float combatT = 0;   // time since last combat
+    float snowStorm = 0;   // a blizzard the story can call down (0..1); the high country also snows when it's grey
     float ambushTimer = 240, wolfTimer = 0, spawnTimer = 0, birdTimer = 0, thunderT = 30;
     int greetCooldown = 0;
 
@@ -290,13 +310,52 @@ public:
     int CampOfPlace(int place) const;
     Vec3 RandomLandPoint(const Vec3& c, float rmin, float rmax);
 
+    // ---------------------------------------------------------------- cutscene.cpp
+    std::vector<CutShot> cutShots; bool cutActive = false; size_t cutShown = (size_t)-1; float cutShotT = 0;
+    struct Coach { bool active = false; float s = 0, speed = 0, yaw = 0, pitch = 0, roll = 0, off = 0; Vec3 pos; int horse[2] = {-1, -1}; } coach;
+    bool hidePlayer = false, horseLost = false;
+    void PlayCutscene(std::vector<CutShot> shots, int doneEvent);
+    void UpdateCutscene(float dt, float realDt);
+    void EndCutscene();
+    void SkipCutscene();
+    bool CutsceneCamera(Vec3& eye, Vec3& at, float& fov);
+    void DrawCutsceneOverlay();
+    Npc* Actor(int id);
+    Npc& SpawnActor(int id, const char* name, NpcRole role, const Outfit& o, const Vec3& at, float yaw, bool mounted);
+    void ActorWalk(Npc& n, const Vec3& to, float speed, float dt);
+    void ActorRide(Npc& n, const Vec3& to, float speed, float dt);
+    void ActorFire(Npc& n, const Vec3& at, bool rifle);
+    int SpawnScriptedAnimal(Species sp, const Vec3& at, float yaw, const HorseLook& look);
+    void ClearActors();
+    void PlaceCoach(float s, float off);
+    void UpdateCoach(float dt);
+    void DrawCoach();
+    void SetWreckVisible(bool on);
+    Vec3 RoadAt(float s, float off) const;   // a point on the high road, s metres from Elk Pass, off metres to the side
+    float RoadYaw(float s) const;            // facing up the road
+    Outfit EliOutfit() const;
+    Outfit MoseOutfit() const;
+    Outfit VaneOutfit() const;
+    Outfit ReedOutfit() const;
+    HorseLook MuleLook() const;
+    void CutOpening();
+    void CutElkPass();
+    void CutRattlersDen(int leader);
+    void CutDryCreek(int leader);
+    void CutEnding();
+
     // ---------------------------------------------------------------- story.cpp
-    int chapter = 0, stage = 0;            // main story progress (0 = not started, 7 = finished)
+    int chapter = 0, stage = 0;            // main story progress (0 = not started, 9 = finished)
+    int storyFlags = 0;                    // one-off story beats already seen (Story.cpp)
     std::string objective; Vec3 objectivePos; bool hasObjective = false;
     std::vector<DialogLine> dialog; size_t dialogIdx = 0; float dialogT = 0; int talkTarget = -1, talkStory = 0, dialogEvent = 0;
     float cardT = -1; std::string cardKicker, cardTitle;
     int storyPelts = 0; float storyTimer = 0;
     void StoryStart();
+    void StorySkipPrologue();              // testing: straight to Harlow's Rest, chapter 2
+    void StoryResume();                    // after loading a save: the scene the chapter needs
+    void PrologueMorning();
+    Vec3 JuniperSpot() const;
     void StoryUpdate(float dt, float realDt);
     void StoryChapter(int c);
     void StoryRefresh();                   // objective text + waypoint from chapter/stage

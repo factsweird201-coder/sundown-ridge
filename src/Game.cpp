@@ -90,7 +90,6 @@ void Game::NewGame() {
     dialogT = 0; talkTarget = -1; talkStory = 0; cardT = -1;
     StartPlaying();
     StoryStart();
-    Notify("Harlow's Rest", "Follow the gold marker for the story. Q to aim (tap to lock), click to shoot, M for the map, H to whistle for your horse.", 9);
 }
 
 void Game::StartPlaying() {
@@ -208,7 +207,7 @@ bool Game::SaveGame() {
     for (size_t i = 0; i < bounties.size(); i++) fprintf(f, "bounty %zu %d\n", i, bounties[i].status);
     fprintf(f, "active %d\n", activeBounty);
     fprintf(f, "waypoint %d %.1f %.1f\n", hasWaypoint, waypoint.x, waypoint.z);
-    fprintf(f, "story %d %d %d\n", chapter, dialogT > 0 ? stage : stage, storyPelts);
+    fprintf(f, "story2 %d %d %d %d\n", chapter, stage, storyPelts, storyFlags);
     fprintf(f, "law %d\n", lawBounty);
     fclose(f);
     PersistFile("save.txt");
@@ -250,7 +249,11 @@ bool Game::LoadGame() {
             if (sscanf(rest, "%d %d", &i, &s) == 2 && i >= 0 && i < (int)bounties.size()) bounties[i].status = s;
         } else if (k == "active") sscanf(rest, "%d", &activeBounty);
         else if (k == "waypoint") { int h; sscanf(rest, "%d %f %f", &h, &waypoint.x, &waypoint.z); hasWaypoint = h; }
-        else if (k == "story") sscanf(rest, "%d %d %d", &chapter, &stage, &storyPelts);
+        else if (k == "story2") sscanf(rest, "%d %d %d %d", &chapter, &stage, &storyPelts, &storyFlags);
+        else if (k == "story") {   // a save from before the Sawtooth prologue: chapters move up one, and the end is 9
+            sscanf(rest, "%d %d %d", &chapter, &stage, &storyPelts);
+            if (chapter >= 7) chapter = kFinalChapter; else if (chapter >= 1) chapter++;
+        }
         else if (k == "law") sscanf(rest, "%d", &lawBounty);
     }
     fclose(f);
@@ -260,10 +263,13 @@ bool Game::LoadGame() {
     npcs.clear();
     SpawnTownsfolk();
     StartPlaying();
-    if (chapter == 2 && stage == 1) stage = 0;
+    if (chapter == 3 && stage == 1) stage = 0;
+    if (cutActive) EndCutscene();
+    StoryResume();
+    if (chapter == 1 && stage == 1) return true;   // the morning in Mose's cabin set itself up
     StoryEnsureNpcs();
     StoryRefresh();
-    if (chapter >= 1 && chapter <= 6) { cardT = 0; cardKicker = "CHAPTER " + std::to_string(chapter); cardTitle = objective; } else cardT = -1;
+    if (chapter >= 1 && chapter < kFinalChapter) { cardT = 0; cardKicker = "CHAPTER " + std::to_string(chapter); cardTitle = objective; } else cardT = -1;
     Notify("Welcome back", Format("Day %d, %s. You have $%d.", env.day, env.ClockString(), pl.money), 5);
     return true;
 }
@@ -294,11 +300,12 @@ void Game::Update(float realDt) {
     case GS_PLAY: {
         if (screen == SCR_NONE) {
             if (vistaPlace < 0) {
+                if (cutActive && dialogT > 0 && Act(VK_ESCAPE, PAD_START | PAD_B)) { SkipCutscene(); g_audio.Play(SFX_UI_MOVE); break; }
                 if (Act(VK_ESCAPE, PAD_START)) { screen = SCR_PAUSE; pauseSel = 0; g_audio.Play(SFX_UI_MOVE); break; }
                 if (Act('M', PAD_BACK)) { screen = SCR_MAP; Vec3 p = pl.mounted ? horse.a.pose.pos : pl.pos; mapCenter = Vec2(p.x, p.z); mapZoom = 1.6f; g_audio.Play(SFX_UI_MOVE); break; }
                 if (Act('P', 0)) { state = GS_PHOTO; photoPos = cam.pos; photoYaw = cam.yaw; photoPitch = cam.pitch; photoFov = g_renderer.settings.fovDeg; g_audio.Play(SFX_UI_CLICK); break; }
                 if (in.Pressed(VK_F5)) {
-                    if (combatT > 8 && SaveGame()) Notify("Game saved", "Your progress has been written to save.txt.", 3);
+                    if (combatT > 8 && dialogT <= 0 && SaveGame()) Notify("Game saved", "Your progress has been written to save.txt.", 3);
                     else Notify("Can't save now", "Not while you're in a gunfight.", 3);
                 }
             }
@@ -407,7 +414,10 @@ void Game::UpdatePlayer(float dt, float realDt) {
             Notify("Health tonic", Format("Health restored. %d left.", pl.tonics), 3);
         } else if (pl.tonics == 0) Notify("No tonics", "Buy more at the general store.", 3);
     }
-    if (control && Act('H', PAD_RB) && !pl.mounted) {
+    if (control && Act('H', PAD_RB) && !pl.mounted && horseLost) {
+        g_audio.Play(SFX_WHISTLE, 0.8f);
+        Notify("Juniper", "She's too far off to hear, and too spooked to come. Go and find her.", 4);
+    } else if (control && Act('H', PAD_RB) && !pl.mounted) {
         g_audio.Play(SFX_WHISTLE, 0.8f);
         horse.called = true;
         float d = DistanceXZ(horse.a.pose.pos, pl.pos);
@@ -455,6 +465,16 @@ void Game::UpdatePlayer(float dt, float realDt) {
     pl.swimming = depth > 1.35f;
     float maxSpeed = pl.swimming ? 1.7f : (pl.crouch ? 1.5f : (pl.aiming ? 2.1f : (pl.sprinting ? 6.6f : 3.7f)));
     if (depth > 0.4f && !pl.swimming) maxSpeed *= 0.65f;
+    // mountains: anything short of a cliff can be climbed, but steep ground is a slow, tiring scramble
+    if (!pl.swimming && pl.grounded && mvLen > 0.05f) {
+        Vec3 q = pl.pos + wish * 1.2f;
+        float grade = (g_world.Height(q.x, q.z) - wh) / 1.2f;
+        float slow = SmoothStep(0.45f, 1.7f, grade);
+        maxSpeed *= 1 - slow * 0.6f;
+        if (pl.sprinting) pl.stamina -= dt * 10 * slow;
+        float snowDepth = SmoothStep(g_world.SnowLine(pl.pos.x, pl.pos.z) - 30, g_world.SnowLine(pl.pos.x, pl.pos.z) + 120, wh);
+        maxSpeed *= 1 - snowDepth * 0.18f;   // wading through drifts
+    }
     if (pl.drunk > 0.2f) wish = Normalize(wish + Vec3(sinf(realTime * 1.3f), 0, cosf(realTime * 0.9f)) * pl.drunk * 0.5f) * (mvLen > 0 ? 1.0f : 0.0f);
     Vec3 targetVel = wish * maxSpeed * mvLen;
     float accel = pl.grounded || pl.swimming ? 10.0f : 1.5f;
@@ -473,11 +493,11 @@ void Game::UpdatePlayer(float dt, float realDt) {
     Vec3 np = pl.pos + horiz * dt;
     float h0 = g_world.Height(pl.pos.x, pl.pos.z), h1 = g_world.Height(np.x, np.z);
     float step = Length(horiz * dt);
-    if (step > 1e-4f && (h1 - h0) / step > 1.25f && pl.grounded) {
+    if (step > 1e-4f && (h1 - h0) / step > 1.9f && pl.grounded) {
         // too steep: try sliding along each axis
         Vec3 ax(np.x, pl.pos.y, pl.pos.z), az(pl.pos.x, pl.pos.y, np.z);
-        if ((g_world.Height(ax.x, ax.z) - h0) / std::max(1e-4f, fabsf(np.x - pl.pos.x)) < 1.25f) np = ax;
-        else if ((g_world.Height(az.x, az.z) - h0) / std::max(1e-4f, fabsf(np.z - pl.pos.z)) < 1.25f) np = az;
+        if ((g_world.Height(ax.x, ax.z) - h0) / std::max(1e-4f, fabsf(np.x - pl.pos.x)) < 1.9f) np = ax;
+        else if ((g_world.Height(az.x, az.z) - h0) / std::max(1e-4f, fabsf(np.z - pl.pos.z)) < 1.9f) np = az;
         else np = pl.pos;
     }
     pl.pos.x = np.x; pl.pos.z = np.z;
@@ -603,8 +623,8 @@ void Game::UpdateHorse(float dt) {
     float sgn = horse.speed >= 0 ? 1.0f : -1.0f;
     Vec3 ahead = a.pose.pos + dir * 2.5f * sgn;
     float grade = (g_world.Height(ahead.x, ahead.z) - h0) / 2.5f;
-    if (grade > 0.75f) target = std::min(target, 2.0f);
-    if (grade > 1.15f) target = std::min(target, 0.0f);
+    if (grade > 0.5f) target = std::min(target, Lerp(9.0f, 2.2f, SmoothStep(0.5f, 0.95f, grade)));   // horses pick their way up
+    if (grade > 1.3f) target = std::min(target, 0.0f);
     float depth = kWaterLevel - h0;
     bool swimming = depth > 1.5f;
     if (swimming) target = Clamp(target, -1.0f, 2.6f);
@@ -816,6 +836,8 @@ void Game::UpdateCamera(float realDt) {
         eyeS = Approach(eyeS, eye, 3, realDt); atS = Approach(atS, at, 4, realDt);
         cam.LookAt(eyeS, atS);
         cam.fov = 38 * PI / 180;
+        float cf = 40;
+        if (CutsceneCamera(eye, at, cf)) { cam.LookAt(eye, at); cam.fov = cf * PI / 180; }
     }
     // vista cinematic
     if (vistaPlace >= 0) {

@@ -57,10 +57,14 @@ void Game::SetupWorldState() {
         {"Ezra Blackwood", "Burned the Calloway barn to the ground", 75},
         {"Mordecai Finch", "Swindled the bank with forged deeds, then shot a deputy", 90},
         {"Tobias \"Two-Gun\" Reed", "Wanted in three territories for murder", 120},
+        {"Ansel Kroft", "Robbed the Whitepine silver wagon and left the guards in the snow", 85},
+        {"Lettie \"Two Knives\" Marsh", "Killed the Riverbend ferryman over a dollar fare", 70},
+        {"Cyrus Dale", "Rustled four hundred head from the Sweetwater ranges", 65},
+        {"Barnaby \"Preacher\" Holt", "Hanged a circuit judge from his own courthouse", 110},
     };
     bounties.clear();
     Rng r(777);
-    for (size_t i = 0; i < camps.size() && i < 5; i++) {
+    for (size_t i = 0; i < camps.size() && i < sizeof defs / sizeof defs[0]; i++) {
         Bounty b; b.name = defs[i].name; b.crime = defs[i].crime; b.reward = defs[i].reward; b.camp = (int)i;
         b.outfit = RandomOutfit(r, ROLE_LEADER);
         bounties.push_back(b);
@@ -162,6 +166,7 @@ void Game::SpawnTownsfolk() {
     };
     for (size_t bi = 0; bi < g_world.interiors.size(); bi++) {
         const Interior& in = g_world.interiors[bi];
+        if (in.noStaff) continue;
         InteriorLayout L = GetInteriorLayout(in.type, in.w, in.d, in.h);
         for (size_t k = 0; k < L.staff.size(); k++) {
             const StaffPost& sp = L.staff[k];
@@ -284,6 +289,7 @@ void Game::SpawnHerd(Species sp, const Vec3& center, int count) {
 }
 
 void Game::UpdateSpawning(float dt) {
+    if (cutActive) return;
     Vec3 p = pl.mounted ? horse.a.pose.pos : pl.pos;
     float hours = GameHours(env);
     // outlaw camps
@@ -660,6 +666,7 @@ void Game::UpdateAnimals(float dt) {
             a.deadTime += dt;
             continue;
         }
+        if (a.scripted) continue;   // a cutscene or the story moves it
         float dist = DistanceXZ(a.pose.pos, p);
         a.timer -= dt; a.biteCd -= dt; a.soundT -= dt;
         // perception
@@ -881,9 +888,33 @@ void Game::UpdateParticles(float dt) {
             Emit(e);
         }
     }
-    // rain
-    if (env.rain > 0.05f && state != GS_TITLE) {
-        int n = (int)(env.rain * 1100 * dt + g_rng.F());
+    // snow: the high winter country turns grey skies and rain to snow; the story can call down a blizzard
+    {
+        float sl = g_world.SnowLine(cam.pos.x, cam.pos.z);
+        float high = SmoothStep(sl - 40, sl + 40, cam.pos.y);
+        float want = std::max(snowStorm, high * Saturate(env.rain * 1.6f + (env.cloudCover - 0.5f) * 1.6f));
+        if (state == GS_TITLE) want = 0;
+        env.snow = Approach(env.snow, want, 0.6f, dt);
+        if (snowStorm > 0.05f && state != GS_TITLE) {   // a blizzard brings its own sky
+            env.cloudTarget = std::max(env.cloudTarget, 0.7f + 0.28f * snowStorm); env.rainTarget = 0;
+            env.cloudCover = Approach(env.cloudCover, env.cloudTarget, 0.4f, dt);
+        }
+    }
+    if (env.snow > 0.02f) {
+        int n = (int)(env.snow * 900 * dt + g_rng.F());
+        Vec3 wind(env.windDir.x * (1.0f + snowStorm * 7), 0, env.windDir.y * (1.0f + snowStorm * 7));
+        for (int i = 0; i < n; i++) {
+            Particle f; f.pos = cam.pos + Vec3(g_rng.Range(-18, 18), g_rng.Range(-3, 12), g_rng.Range(-18, 18)) + cam.fwd * 7 - wind * 1.5f;
+            f.vel = Vec3(g_rng.Range(-0.4f, 0.4f), -g_rng.Range(0.9f, 1.6f), g_rng.Range(-0.4f, 0.4f)) + wind;
+            f.maxLife = g_rng.Range(3.0f, 5.0f); f.size = g_rng.Range(0.018f, 0.035f) * (1 + snowStorm * 0.4f);
+            f.color = Vec4(0.95f, 0.97f, 1.0f, 0.85f); f.type = 5; f.additive = false; f.seed = g_rng.F(); f.drag = 0.2f;
+            Emit(f);
+        }
+    }
+    // rain (above the snow line it comes down as snow instead)
+    float rainHere = env.rain * (1 - Saturate(env.snow * 2));
+    if (rainHere > 0.05f && state != GS_TITLE) {
+        int n = (int)(rainHere * 1100 * dt + g_rng.F());
         Vec3 wind(env.windDir.x * env.wind * 3, 0, env.windDir.y * env.wind * 3);
         for (int i = 0; i < n; i++) {
             Particle r; r.pos = cam.pos + Vec3(g_rng.Range(-22, 22), g_rng.Range(4, 16), g_rng.Range(-22, 22)) + cam.fwd * 10;
@@ -917,7 +948,7 @@ void Game::UpdateParticles(float dt) {
 void Game::UpdateAmbience(float dt) {
     Vec3 p = state == GS_PLAY || state == GS_DEAD ? (pl.mounted ? horse.a.pose.pos : pl.pos) : cam.pos;
     float alt = p.y - kWaterLevel;
-    g_audio.SetLoop(LOOP_WIND, Saturate(0.25f + env.wind * 0.35f + alt / 600 + env.gust * 0.2f));
+    g_audio.SetLoop(LOOP_WIND, Saturate(0.25f + env.wind * 0.35f + alt / 600 + env.gust * 0.2f + snowStorm * 0.6f));
     float water = 0;
     for (int k = 0; k < 8; k++) {
         float a = k * TAU / 8;
@@ -929,7 +960,7 @@ void Game::UpdateAmbience(float dt) {
     g_audio.SetLoop(LOOP_WATER, water * 0.8f);
     Vec4 bi = g_world.Biome(p.x, p.z);
     g_audio.SetLoop(LOOP_CRICKETS, Saturate(env.night * 1.4f - 0.3f) * (1 - env.rain) * Saturate(bi.y + bi.z + 0.3f) * 0.7f);
-    g_audio.SetLoop(LOOP_RAIN, env.rain);
+    g_audio.SetLoop(LOOP_RAIN, env.rain * (1 - Saturate(env.snow * 2)));
     float fire = 0;
     for (int idx : campfireProps) fire = std::max(fire, 1 - Distance(g_world.props[idx].pos, cam.pos) / 30);
     g_audio.SetLoop(LOOP_FIRE, Saturate(fire));
@@ -955,7 +986,8 @@ void Game::UpdateAmbience(float dt) {
 void Game::DrawActors() {
     Renderer& r = g_renderer;
     Vec3 cp = cam.pos;
-    bool showPlayer = state == GS_PLAY || state == GS_DEAD || state == GS_PHOTO;
+    bool showPlayer = (state == GS_PLAY || state == GS_DEAD || state == GS_PHOTO) && !hidePlayer;
+    DrawCoach();
     if (showPlayer) {
         float hd = Distance(horse.a.pose.pos, cp);
         Mat4 frame = g_chars.DrawQuadruped(r, SP_HORSE, horse.a.pose, horse.a.look, 0, nullptr, hd, false);

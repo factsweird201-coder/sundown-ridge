@@ -623,7 +623,7 @@ void Renderer::SetWorld(World* w) {
     world = w;
     heightTex = g_gfx.CreateTexture2D(kHeightRes, kHeightRes, DXGI_FORMAT_R32_FLOAT, w->height.data(), kHeightRes * 4, 4);
     biomeTex = g_gfx.CreateTexture2D(kBiomeRes, kBiomeRes, DXGI_FORMAT_R8G8B8A8_UNORM, w->biome.data(), kBiomeRes * 4, 4);
-    if (!w->mapPixels.empty()) mapTex = g_gfx.CreateTexture2D(512, 512, DXGI_FORMAT_R8G8B8A8_UNORM, w->mapPixels.data(), 512 * 4, 4);
+    if (!w->mapPixels.empty()) mapTex = g_gfx.CreateTexture2D(kMapRes, kMapRes, DXGI_FORMAT_R8G8B8A8_UNORM, w->mapPixels.data(), kMapRes * 4, 4);
 }
 
 // ------------------------------------------------------------------ frame submission
@@ -755,7 +755,7 @@ void Renderer::WriteFrameCB(void* dst, const Mat4& vp, const Mat4& ivp, const Ve
     f.sunColor = Vec4(env.sunColor, env.night);
     f.skyAmbient = Vec4(env.skyAmbient, env.cloudCover);
     f.groundAmbient = Vec4(env.groundAmbient, env.wind);
-    f.fogParams = Vec4(env.fogDensity * (1 + env.rain * 3), 0.0065f, kWaterLevel, 1.0f);
+    f.fogParams = Vec4(env.fogDensity * (1 + env.rain * 3 + env.snow * 28), 0.0065f, kWaterLevel, 1.0f);
     f.screen = Vec4((float)sceneW, (float)sceneH, 1.0f / sceneW, 1.0f / sceneH);
     f.worldInfo = Vec4(kWorldSize, 1.0f / kWorldSize, kWaterLevel, kWorldSize / kHeightRes);
     f.moonDir = Vec4(env.moonDir, env.moonIntensity);

@@ -1546,7 +1546,7 @@ Mat4 Characters::DrawHorseSkinned(Renderer& r, const QuadPose& p, const HorseLoo
     auto at = [&](const SkinMarker& mk) { return pal[mk.bone].TransformPoint(mk.pos); };
 
     SkinDrawOpts o;
-    bool paint = p.saddled || look.blaze;   // Juniper and some wild horses are paints; the rest solid, dyed
+    bool paint = look.blaze;   // Juniper and horses with a blaze are paints; the rest solid, dyed
     o.variant = paint ? 0 : 1;
     if (!paint) o.tint[SS_BODY] = Vec4(look.coat.x, look.coat.y, look.coat.z, 0.85f);
     o.tint[SS_HAIR] = Vec4(look.mane.x, look.mane.y, look.mane.z, 1);

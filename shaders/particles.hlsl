@@ -1,6 +1,6 @@
 // ===================================================================== particles
 // Camera-facing (or velocity-stretched) quads from a StructuredBuffer.
-// type (params.y): 0 soft glow, 1 smoke/dust (lit, noisy), 2 spark/tracer, 3 rain, 4 leaf/feather (lit, opaque-ish)
+// type (params.y): 0 soft glow, 1 smoke/dust (lit, noisy), 2 spark/tracer, 3 rain, 4 leaf/feather (lit, opaque-ish), 5 snowflake (lit, soft)
 
 struct Particle     // per-instance stream
 {
@@ -75,7 +75,8 @@ float4 ParticlePS(VOut i) : SV_Target
     }
     else if (type < 2.5) a = saturate(1 - abs(i.uv.x)) * saturate(1 - abs(i.uv.y) * 0.8);
     else if (type < 3.5) a = saturate(1 - abs(i.uv.x) * 1.2) * 0.6;
-    else a = step(r, 0.9);
+    else if (type < 4.5) a = step(r, 0.9);
+    else a = pow(saturate(1 - r), 1.4);   // snowflake
     if (a <= 0.003) discard;
     return float4(i.col.rgb, i.col.a * a);
 }

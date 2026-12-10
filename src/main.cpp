@@ -45,8 +45,8 @@ static void Tour(float t, float prevT) {
         G.camYaw = yaw; G.camSmoothTarget = G.PlayerHead(); G.camSmoothYPrev = G.camSmoothTarget.y; G.camPullD = 0;
     };
     // fixed fair weather so tours are comparable run to run
-    G.env.cloudCover = G.env.cloudTarget = 0.3f; G.env.rain = G.env.rainTarget = 0;
-    if (at(3)) G.NewGame();
+    if (t < 188) { G.env.cloudCover = G.env.cloudTarget = 0.3f; G.env.rain = G.env.rainTarget = 0; }
+    if (at(3)) { G.NewGame(); G.StorySkipPrologue(); }
     if (at(8)) shot("town on foot");
     if (at(9)) { in.key['E'] = true; }
     if (t > 10 && t < 17) { in.key['W'] = true; if (fmodf(t, 1.0f) < 0.05f) in.key[VK_SHIFT] = true; }
@@ -311,6 +311,108 @@ static void Tour(float t, float prevT) {
     if (at(156.5f)) shot("livery stagecoach");
     if (at(157) && g_world.towns.size() > 3) G.TakeStagecoach(3);
     if (at(159.5f)) shot("arrived by stagecoach");
+    // the bigger world from the air (photo camera, no HUD)
+    auto aerial = [&](Vec3 from, Vec3 look, float tod) {
+        G.env.timeOfDay = tod; G.screen = SCR_NONE; G.cardT = -1;
+        from.y = std::max(from.y, g_world.GroundHeight(from.x, from.z) + 30);
+        G.state = GS_PHOTO; G.photoHud = false; G.photoLetterbox = false;
+        G.photoPos = from; Vec3 d = look - from;
+        G.photoYaw = atan2f(d.x, d.z); G.photoPitch = -atan2f(d.y, sqrtf(d.x * d.x + d.z * d.z));
+        place(from + Vec3(0, 0, 0), 0, false);
+    };
+    auto town = [&](size_t t) { return t < g_world.towns.size() ? g_world.towns[t].center : g_world.townCenter; };
+    if (at(161)) { Vec2 a = g_world.PassPoint(0.25f), b = g_world.PassPoint(0.7f); aerial(Vec3(a.x - 250, 0, a.y - 300) + Vec3(0, g_world.Height(a.x, a.y) + 260, 0), Vec3(b.x, g_world.Height(b.x, b.y), b.y), 11); }
+    if (at(163)) shot("air: the high road");
+    if (at(164)) { Vec3 c = town(4); aerial(c + Vec3(160, 120, -180), c, 12); }
+    if (at(166)) shot("air: Whitepine");
+    if (at(167)) { Vec3 c = town(5); aerial(c + Vec3(-200, 110, -160), c, 15); }
+    if (at(169)) shot("air: Sweetwater");
+    if (at(170)) { Vec3 c = town(6); aerial(c + Vec3(150, 110, 200), c, 16); }
+    if (at(172)) shot("air: Bitter Springs");
+    if (at(173)) { aerial(Vec3(1900, 330, -1500), Vec3(2600, 60, -2300), 17.2f); }
+    if (at(175)) shot("air: Thunder Canyon");
+    if (at(176)) { aerial(Vec3(-1900, 380, 200), Vec3(-3000, 300, 300), 9); }
+    if (at(178)) shot("air: the Bitterroots");
+    if (at(179)) { aerial(Vec3(200, 900, 900), Vec3(0, 600, 2600), 13); }
+    if (at(181)) shot("air: the High Sawtooth");
+    if (at(182)) { G.state = GS_PLAY; G.screen = SCR_MAP; G.mapCenter = Vec2(0, 0); G.mapZoom = 1.0f; }
+    if (at(184)) shot("the whole map");
+    if (at(185)) { G.screen = SCR_NONE; Vec2 a = g_world.PassPoint(0.62f); Vec2 b = g_world.PassPoint(0.66f); place(Vec3(a.x, 0, a.y), atan2f(b.x - a.x, b.y - a.y), false); G.camPitch = 0.05f; }
+    if (at(187)) shot("on the pass road");
+    // the Sawtooth prologue: the opening cutscene shot by shot, the morning at Mose's, Juniper and the wolves
+    auto cut = [&](size_t k) { if (k < G.dialog.size()) { G.dialogIdx = k; G.dialogT = 0.001f; } };
+    if (at(189)) { G.state = GS_PLAY; G.screen = SCR_NONE; G.NewGame(); }
+    if (at(191.5f)) shot("opening: caption");
+    if (at(192)) cut(1);
+    if (at(194)) shot("opening: the coach in the storm");
+    if (at(194.5f)) cut(2);
+    if (at(196)) shot("opening: Eli on the box");
+    if (at(196.5f)) cut(3);
+    if (at(198)) shot("opening: Hollis");
+    if (at(198.5f)) cut(4);
+    if (at(200)) shot("opening: head-on");
+    if (at(200.5f)) cut(5);
+    if (at(202.6f)) shot("opening: riders");
+    if (at(203)) cut(6);
+    if (at(205)) shot("opening: Silas Vane");
+    if (at(205.5f)) cut(8);
+    if (at(206.9f)) shot("opening: gunfire");
+    if (at(207.5f)) cut(9);
+    if (at(209.6f)) shot("opening: the coach goes over");
+    if (at(210)) cut(10);
+    if (at(210.5f)) cut(11);
+    if (at(213)) shot("opening: Vane over Eli");
+    if (at(213.5f)) cut(13);
+    if (at(214)) cut(14);
+    if (at(216.6f)) shot("opening: Mose's lantern");
+    if (at(217)) cut(15);
+    if (at(219.2f)) shot("opening: Mose kneels");
+    if (at(219.5f)) G.SkipCutscene();
+    if (at(222)) shot("prologue: morning in the cabin");
+    if (at(223)) { int m = G.FindStoryNpc(ST_MOSE); if (m >= 0) G.StoryTalk(m); }
+    if (at(225)) shot("prologue: talking to Mose");
+    if (at(225.5f)) { G.dialogIdx = 6; G.dialogT = 0.001f; }
+    if (at(227)) shot("prologue: Mose, a dentist");
+    if (at(227.5f)) { G.dialogIdx = G.dialog.size(); G.dialogT = 0.001f; }
+    if (at(229)) { Vec3 j = G.JuniperSpot(), r = G.RoadAt(0.64f * g_world.passLength, 0); place(r, atan2f(j.x - r.x, j.z - r.z), false); G.camPitch = 0.08f; }
+    if (at(232)) shot("prologue: wolves round Juniper");
+    if (at(233)) { place(g_world.wreckPos + Vec3(14, 0, 10), atan2f(-14.0f, -10.0f), false); }
+    if (at(235.5f)) shot("prologue: the wreck by day");
+    if (at(236)) { G.dialogT = 0; G.stage = 5; G.horseLost = false; Vec3 c = town(1); Vec2 a = g_world.PassPoint(0.05f); Vec3 d = Normalize(Vec3(a.x - c.x, 0, a.y - c.z)); place(c + d * 118, atan2f(-d.x, -d.z), true); }
+    if (at(239.5f)) shot("prologue: Elk Pass cutscene");
+    if (at(240.5f)) { G.dialogIdx = 1; G.dialogT = 0.001f; }
+    if (at(242.5f)) shot("prologue: looking south");
+    // the later scenes: Silas Vane at Rattler's Den, Tobias Reed at Dry Creek, and spring at Tanner's Cabin
+    auto approach = [&](int camp) {
+        const Place& c = g_world.places[G.camps[camp].place];
+        Vec3 from = c.pos + Vec3(0, 0, 88);
+        Vec3 d = c.pos - from;
+        place(from, atan2f(d.x, d.z), true);
+    };
+    if (at(244)) { G.SkipCutscene(); G.dialogT = 0; G.StorySkipPrologue(); G.StoryChapter(5); G.cardT = -1; G.env.timeOfDay = 16.5f; approach(0); }
+    if (at(247)) shot("den: Vane sees him");
+    if (at(247.5f)) { G.dialogIdx = 1; G.dialogT = 0.001f; }
+    if (at(249.5f)) shot("den: Vane talks");
+    if (at(250)) { G.dialogIdx = 2; G.dialogT = 0.001f; }
+    if (at(251.5f)) shot("den: Eli answers");
+    if (at(252)) { G.SkipCutscene(); }
+    if (at(253.5f)) shot("den: the fight starts");
+    if (at(254)) { G.dialogT = 0; G.StoryChapter(7); G.cardT = -1; G.env.timeOfDay = 17.6f; approach(4); }
+    if (at(257)) shot("dry creek: Reed");
+    if (at(257.5f)) { G.dialogIdx = 2; G.dialogT = 0.001f; }
+    if (at(259.5f)) shot("dry creek: railroad monologue");
+    if (at(260)) { G.SkipCutscene(); }
+    if (at(261)) { G.dialogT = 0; G.npcs.erase(std::remove_if(G.npcs.begin(), G.npcs.end(), [](const Npc& n) { return n.camp >= 0; }), G.npcs.end());
+                   G.StoryChapter(8); G.cardT = -1; G.StoryEnsureNpcs();
+                   int m = G.FindStoryNpc(ST_MOSE);
+                   if (m >= 0) { Vec3 mp = G.npcs[m].pose.pos, f = YawToDir(g_world.tannerYaw + PI); place(mp + f * 12 + Vec3(0, 0, 0), atan2f(-f.x, -f.z), true); } }
+    if (at(264)) shot("ending: the thaw");
+    if (at(264.5f)) { G.dialogIdx = 2; G.dialogT = 0.001f; }
+    if (at(266.5f)) shot("ending: Mose");
+    if (at(267)) { G.dialogIdx = 5; G.dialogT = 0.001f; }
+    if (at(271)) shot("ending: closing shot");
+    if (at(272)) { G.SkipCutscene(); }
+    if (at(275)) shot("the end card");
 }
 
 // Model viewer for testing (--models): poses people and animals in the main street
@@ -334,7 +436,7 @@ static void Models(float t, float prevT) {
     g_modelT = t;
     // fixed fair weather so tours are comparable run to run
     G.env.cloudCover = G.env.cloudTarget = 0.3f; G.env.rain = G.env.rainTarget = 0;
-    if (at(3)) G.NewGame();
+    if (at(3)) { G.NewGame(); G.StorySkipPrologue(); }
     if (at(4)) {
         G.npcs.clear(); G.animals.clear();
         G.env.timeOfDay = 15.5f;
@@ -569,7 +671,7 @@ static bool RunFrame() {
         }
         if (jumpAt > 5 && prev < 5 && autoT >= 5) { autoT = jumpAt - 1.0f; prev = autoT - 0.01f; }
         Tour(autoT, prev);
-        if (autoT > 160) return false;
+        if (autoT > 276) return false;
     }
     if (models) {
         float prev = autoT;

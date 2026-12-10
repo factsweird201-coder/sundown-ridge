@@ -125,6 +125,19 @@ float NoiseG(float2 uv) { return tNoise.SampleLevel(sWrap, uv, 0).g; }
 // instead of shimmering as the camera moves.
 float NoiseP(float2 uv) { return tNoise.Sample(sWrap, uv).r; }
 float NoiseGP(float2 uv) { return tNoise.Sample(sWrap, uv).g; }
+// the snow line: high in the south, coming right down in the winter country north of the Sawtooth
+// (kept in step with World::SnowLine)
+float SnowLineAt(float3 P) { return 520.0 - 640.0 * saturate((P.z - 1250.0) / 1000.0); }
+// snow lying on props in the high country: on upward faces, patchy at its edge, never indoors
+float PropSnow(float3 P, float ny)
+{
+    float snowLine = SnowLineAt(P) - 50.0 + NoiseP(P.xz * 0.004) * 70.0;
+    float alt = saturate((P.y - snowLine) / 55.0);
+    float up = saturate(ny * 2.4 - 0.9);
+    float patchy = saturate(NoiseP(P.xz * 0.9 + P.y * 0.3) * 1.6 - 0.1);
+    return alt * up * lerp(0.7, 1.0, patchy) * (1.0 - Indoor(P));
+}
+static const float3 kSnowAlbedo = float3(0.80, 0.83, 0.88);
 float FbmTexP(float2 uv)
 {
     float4 a = tNoise.Sample(sWrap, uv);

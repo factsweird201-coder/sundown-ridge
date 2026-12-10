@@ -80,7 +80,7 @@ void Environment::Recompute() {
     sunIntensity = 20.0f;
     Vec3 T = Transmittance(sunDir.y > -0.02f ? Normalize(Vec3(sunDir.x, std::max(sunDir.y, 0.005f), sunDir.z)) : Vec3(0, 1, 0));
     float horizonFade = Saturate((elev + 0.03f) / 0.06f);
-    float cloudDim = 1.0f - cloudCover * 0.55f - rain * 0.3f;
+    float cloudDim = std::max(0.04f, 1.0f - cloudCover * 0.55f - rain * 0.3f - snow * 0.4f);   // a blizzard all but hides the sun
     sunColor = T * (5.2f * horizonFade * cloudDim);
 
     // Sky irradiance: average of a few sky directions.
@@ -94,7 +94,7 @@ void Environment::Recompute() {
     Vec3 nightAmb = Vec3(0.007f, 0.012f, 0.021f) + Vec3(0.028f, 0.042f, 0.062f) * (moonIntensity * 4);   // cool steel blue, not violet
     // overcast sky is greyer and flatter
     float grey = (sky.x + sky.y + sky.z) / 3.0f;
-    sky = Lerp(sky, Vec3(grey) * 1.1f, cloudCover * 0.5f + rain * 0.3f);
+    sky = Lerp(sky, Vec3(grey) * 1.1f, Saturate(cloudCover * 0.5f + rain * 0.3f + snow * 0.4f));
     skyAmbient = sky * 1.05f + nightAmb;
     // ground bounce: warm, proportional to sun on the ground
     groundAmbient = Vec3(0.30f, 0.24f, 0.16f) * (Length(sunColor) * 0.06f * Saturate(elev * 3) + 0.0f) + skyAmbient * 0.35f;

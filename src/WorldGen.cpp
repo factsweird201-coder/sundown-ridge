@@ -40,6 +40,7 @@ void World::Generate(u32 s, const std::function<void(float, const char*)>& progr
     for (size_t t = 1; t < towns.size(); t++) { curTown = (int)t; PlaceSmallTown(rng, (int)t); }
     curTown = -1;
     PlacePlaces(rng);
+    PlaceHighRoad(rng);
     progress(0.8f, "Planting forests");
     PlaceVegetation(rng);
     IndexProps();
@@ -193,21 +194,25 @@ void World::PlaceTown(Rng& rng) {
 
 // Three smaller towns out along the roads: the flattest ground near each rough site.
 void World::ChooseTownSites() {
-    struct Def { const char* name; const char* store; const char* saloon; const char* hotel; Vec2 c; int theme; };
+    struct Def { const char* name; const char* store; const char* saloon; const char* hotel; Vec2 c; int theme; float search, maxH; int from; };
+    const Vec2 passEnd = PassPoint(1.0f);
     const Def defs[] = {
-        {"Elk Pass", "Timberline Mercantile", "The Antler Saloon", "Elk Pass Lodge", Vec2(-60, 1250), 2},
-        {"Copper Gulch", "Gulch Supply & Assay", "The Rusty Nail", "Miner's Rest Hotel", Vec2(40, -1350), 1},
-        {"Riverbend", "Riverbend Dry Goods", "The Paddlewheel", "Bend House Hotel", Vec2(-1350, -120), 3},
+        {"Elk Pass", "Timberline Mercantile", "The Antler Saloon", "Elk Pass Lodge", Vec2(-60, 1250), 2, 300, 330, 0},
+        {"Copper Gulch", "Gulch Supply & Assay", "The Rusty Nail", "Miner's Rest Hotel", Vec2(40, -1350), 1, 300, 330, 0},
+        {"Riverbend", "Riverbend Dry Goods", "The Paddlewheel", "Bend House Hotel", Vec2(-1350, -120), 3, 300, 330, 0},
+        {"Whitepine", "Whitepine Outfitters", "The Frozen Spur", "Summit House", passEnd, 4, 90, 900, 1},
+        {"Sweetwater", "Sweetwater Provisions", "The Golden Calf", "Sweetwater Inn", Vec2(2500, 650), 0, 320, 380, 0},
+        {"Bitter Springs", "Bitter Springs Trading Post", "The Sidewinder", "Adobe House", Vec2(1150, -2750), 1, 320, 380, 2},
     };
     Rng rng(seed * 7 + 3);
     for (const Def& d : defs) {
         Vec3 best(d.c.x, Height(d.c.x, d.c.y), d.c.y); float bestScore = -1e9f;
         for (int i = 0; i < 700; i++) {
-            float a = rng.Range(0, TAU), r = sqrtf(rng.F()) * 300;
+            float a = rng.Range(0, TAU), r = sqrtf(rng.F()) * d.search;
             float x = d.c.x + cosf(a) * r, z = d.c.y + sinf(a) * r;
             if (fabsf(x) > kPlayHalf - 260 || fabsf(z) > kPlayHalf - 260) continue;
             float h = Height(x, z);
-            if (h < kWaterLevel + 7 || h > 330) continue;
+            if (h < kWaterLevel + 7 || h > d.maxH) continue;
             float spread = 0;   // how far the ground strays from h over the town's footprint
             for (int k = 0; k < 16; k++) {
                 float ka = k * TAU / 16, kr = (k & 1) ? 45.0f : 85.0f;
@@ -218,7 +223,9 @@ void World::ChooseTownSites() {
         }
         Town T; T.name = d.name; T.store = d.store; T.saloon = d.saloon; T.hotel = d.hotel; T.theme = d.theme;
         T.center = best; T.radius = 115; T.halfLen = 80;
-        Vec2 dir = Normalize(Vec2(best.x - townCenter.x, best.z - townCenter.z));   // the street lines up with the road in
+        Vec3 fromC = towns[std::min((size_t)d.from, towns.size() - 1)].center;
+        Vec2 dir = Normalize(Vec2(best.x - fromC.x, best.z - fromC.z));   // the street lines up with the road in
+        if (d.theme == 4) dir = Normalize(passEnd - PassPoint(0.93f));
         T.yaw = atan2f(-dir.y, dir.x);
         FlattenArea(best, 95, 70, best.y);
         towns.push_back(T);
@@ -260,6 +267,18 @@ void World::PlaceSmallTown(Rng& rng, int t) {
                 {m.sheriff, -38, -1, 8, 10, 5, INT_SHERIFF}, {m.hotel, -12, -1, 11, 14, 8, INT_HOTEL}, {m.stable, 14, -1, 13, 7, 4, 0},
                 {m.house[0], 36, -1, 7, 6, 4, INT_CABIN}};
         break;
+    case 4:   // Whitepine: a snowbound silver camp of log cabins at the top of the high road
+        list = {{m.saloon, -36, 1, 12, 16, 8, INT_SALOON}, {m.store, -10, 1, 9, 12, 5, INT_STORE}, {m.cabin, 10, 1, 6, 5, 5, INT_CABIN},
+                {m.cabin, 26, 1, 6, 5, 5, INT_CABIN}, {m.cabin, 42, 1, 6, 5, 5, INT_CABIN},
+                {m.sheriff, -34, -1, 8, 10, 5, INT_SHERIFF}, {m.hotel, -8, -1, 11, 14, 8, INT_HOTEL}, {m.stable, 18, -1, 13, 7, 4, 0},
+                {m.cabin, 38, -1, 6, 5, 5, INT_CABIN}, {m.cabin, 54, -1, 6, 5, 5, INT_CABIN}};
+        break;
+    case 0:   // Sweetwater: cattle money, a bank, painted houses and a white church
+        list = {{m.saloon, -38, 1, 12, 16, 8, INT_SALOON}, {m.store, -12, 1, 9, 12, 5, INT_STORE}, {m.bank, 12, 1, 9, 11, 5, INT_BANK},
+                {m.house[1], 34, 1, 9, 7, 4, INT_HOUSE}, {m.house[0], 50, 1, 7, 6, 4, INT_HOUSE},
+                {m.sheriff, -36, -1, 8, 10, 5, INT_SHERIFF}, {m.hotel, -10, -1, 11, 14, 8, INT_HOTEL}, {m.stable, 16, -1, 13, 7, 4, 0},
+                {m.house[1], 40, -1, 9, 7, 4, INT_HOUSE}, {m.barn, -62, -1, 12, 16, 9, INT_BARN}};
+        break;
     default:  // Riverbend: farm country, a barn and painted houses
         list = {{m.saloon, -38, 1, 12, 16, 8, INT_SALOON}, {m.store, -12, 1, 9, 12, 5, INT_STORE}, {m.bank, 12, 1, 9, 11, 5, INT_BANK},
                 {m.house[1], 36, 1, 9, 7, 4, INT_HOUSE},
@@ -273,7 +292,7 @@ void World::PlaceSmallTown(Rng& rng, int t) {
         if (b.mesh == m.sheriff) boardAlong = b.along;
         if (b.mesh == m.stable) stableAlong = b.along;
     }
-    if (T.theme == 2) {   // church facing back down the street
+    if (T.theme == 2 || T.theme == 0) {   // church facing back down the street
         Vec3 p = at(68, 0);
         Prop pr; pr.mesh = m.church; pr.pos = p; pr.yaw = FaceYaw(Vec2(-A.x, -A.z)); pr.kind = PK_BUILDING; pr.material = MAT_BUILDING;
         pr.box = Vec2(5.3f, 9.3f); pr.height = 12; pr.drawDist = 3000; pr.bound = 20;
@@ -330,11 +349,13 @@ void World::PlacePlaces(Rng& rng) {
     };
 
     // --- outlaw camps
-    struct CampDef { const char* name; Vec2 c; };
+    struct CampDef { const char* name; Vec2 c; float maxH = 380; };
     CampDef camps[] = {{"Rattler's Den", Vec2(-200, -1150)}, {"Cutthroat Ridge", Vec2(-1250, 650)}, {"Buzzard Rock", Vec2(900, -1000)},
-                       {"Widow's Bluff", Vec2(500, 1050)}, {"Dry Creek Camp", Vec2(-1300, -800)}};
+                       {"Widow's Bluff", Vec2(500, 1050)}, {"Dry Creek Camp", Vec2(-1300, -800)},
+                       {"Black Pine Hollow", Vec2(-1650, 2350), 950}, {"Hangman's Gulch", Vec2(-2750, -700), 700},
+                       {"Coyote Flats", Vec2(2800, -700), 500}, {"Skull Rock", Vec2(2250, -2450), 450}};
     for (auto& cd : camps) {
-        Vec3 c = findSpot(cd.c, 380, kWaterLevel + 6, 380, 0.9f);
+        Vec3 c = findSpot(cd.c, 380, kWaterLevel + 6, cd.maxH, 0.9f);
         FlattenArea(c, 22, 18, c.y);
         places.push_back({cd.name, c, 45, 1});
         int tents = 3 + rng.Int(0, 2);
@@ -358,9 +379,11 @@ void World::PlacePlaces(Rng& rng) {
     }
 
     // --- homesteads near roads
-    const char* homeNames[] = {"Calloway Farm", "Pike's Homestead", "Old Mercer Place", "Whitlock Ranch", "Juniper Hollow"};
+    const char* homeNames[] = {"Calloway Farm", "Pike's Homestead", "Old Mercer Place", "Whitlock Ranch", "Juniper Hollow",
+                               "Dunmore Ranch", "Hale's Orchard", "Sorrel Creek Farm", "Kettle Ranch", "Widow Pruitt's Place"};
+    const int homeCount = sizeof homeNames / sizeof homeNames[0];
     int made = 0;
-    for (size_t ri = 4; ri < roads.size() && made < 5; ri += 9) {
+    for (size_t ri = 4; ri < roads.size() && made < homeCount; ri += 9) {
         Vec2 mid = (roads[ri].a + roads[ri].b) * 0.5f;
         Vec2 dir = Normalize(roads[ri].b - roads[ri].a), perp(-dir.y, dir.x);
         Vec2 hp = mid + perp * (rng.Chance(0.5f) ? 45.0f : -45.0f);
@@ -369,7 +392,8 @@ void World::PlacePlaces(Rng& rng) {
         if (nearTown) continue;
         if (fabsf(hp.x) > kPlayHalf - 200 || fabsf(hp.y) > kPlayHalf - 200) continue;
         float h = Height(hp.x, hp.y);
-        if (h < kWaterLevel + 4) continue;
+        if (h < kWaterLevel + 4 || h > 520) continue;
+        if (Normal(hp.x, hp.y).y < 0.9f) continue;
         Vec3 c(hp.x, h, hp.y);
         FlattenArea(c, 28, 20, h);
         places.push_back({homeNames[made], c, 40, 3});
@@ -398,12 +422,15 @@ void World::PlacePlaces(Rng& rng) {
     }
 
     // --- scenic vistas: high points with a long view
-    struct VDef { const char* name; Vec2 c; float r; };
+    struct VDef { const char* name; Vec2 c; float r; float maxH = 520; };
     VDef vistas[] = {
         {"Eagle's Rest", Vec2(-300, 1350), 350}, {"Sawtooth Pass", Vec2(500, 1400), 350}, {"Glacier View", Vec2(-1100, 1500), 350},
         {"Mirror Lake Overlook", Vec2(1300, 650), 300}, {"Sunset Mesa", Vec2(-600, -1300), 350}, {"Red Spire", Vec2(400, -1500), 300},
         {"Canyon Rim", Vec2(1300, -1300), 350}, {"Golden Aspens", Vec2(-1400, 100), 350}, {"Lonesome Pine", Vec2(450, -350), 300},
         {"River Bend", Vec2(-900, 550), 300}, {"Prairie Ridge", Vec2(200, 400), 300}, {"Widow's Peak", Vec2(1500, 1450), 350},
+        {"Sawtooth Crown", Vec2(450, 2450), 420, 1400}, {"Whitepine Lookout", Vec2(-700, 2950), 380, 1200}, {"Frozen Falls", Vec2(-1250, 2550), 380, 1200},
+        {"Bitterroot Watch", Vec2(-2850, 350), 420, 1100}, {"Painted Hills", Vec2(2900, 950), 380, 700}, {"Thunder Canyon Rim", Vec2(2650, -2150), 260, 600},
+        {"Lonely Butte", Vec2(-1500, -2600), 380, 600}, {"Eastern Gate", Vec2(3050, -150), 350, 900},
     };
     for (auto& v : vistas) {
         Vec3 best(v.c.x, Height(v.c.x, v.c.y), v.c.y);
@@ -412,8 +439,8 @@ void World::PlacePlaces(Rng& rng) {
             float a = rng.Range(0, TAU), r = sqrtf(rng.F()) * v.r;
             float x = Clamp(v.c.x + cosf(a) * r, -kPlayHalf + 120, kPlayHalf - 120), z = Clamp(v.c.y + sinf(a) * r, -kPlayHalf + 120, kPlayHalf - 120);
             float h = Height(x, z);
-            if (h < kWaterLevel + 3 || h > 520) continue;
-            if (Normal(x, z).y < 0.8f) continue;
+            if (h < kWaterLevel + 3 || h > v.maxH) continue;
+            if (Normal(x, z).y < (v.maxH > 520 ? 0.72f : 0.8f)) continue;
             if (h > bestH) { bestH = h; best = Vec3(x, h, z); }
         }
         // best viewing direction: where the land falls away the most
@@ -429,6 +456,66 @@ void World::PlacePlaces(Rng& rng) {
         prop(m.cairn, best, rng.Range(0, TAU), 0.6f, PK_SMALL, 1500, MAT_ROCK);
         Prop f; f.mesh = m.flag; f.pos = best; f.yaw = rng.Range(0, TAU); f.wind = 1.5f; f.kind = PK_SMALL; f.drawDist = 1500; f.bound = 4;
         AddProp(f);
+    }
+}
+
+// The prologue's ground, up on the high road below the Sawtooth saddle: the wrecked Territorial Express
+// coach in the snow and old Mose Tanner's cabin a little way down the valley.
+void World::PlaceHighRoad(Rng& rng) {
+    if (passPath.size() < 2) return;
+    for (float t : {0.0f, 0.25f, 0.5f, 0.62f, 0.75f, 1.0f}) { Vec2 q = PassPoint(t); LOG("High road t=%.2f at (%.0f, %.0f) h=%.0f snowline=%.0f", t, q.x, q.y, Height(q.x, q.y), SnowLine(q.x, q.y)); }
+    auto prop = [&](int mesh, Vec3 p, float yaw, float collide, PropKind k, float dd, float mat, float height = 1.2f) {
+        Prop pr; pr.mesh = mesh; pr.pos = p; pr.yaw = yaw; pr.collide = collide; pr.kind = k; pr.drawDist = dd; pr.material = mat; pr.height = height; pr.bound = 3;
+        AddProp(pr);
+    };
+    // the wreck: thrown off the road edge onto its side
+    {
+        Vec2 a = PassPoint(0.62f), b = PassPoint(0.625f);
+        Vec2 dir = Normalize(b - a), perp(-dir.y, dir.x);
+        roadYawAtWreck = atan2f(-dir.x, -dir.y);   // facing down the road (toward Elk Pass)
+        Vec2 hp = a + perp * 11.0f;
+        float h = Height(hp.x, hp.y);
+        wreckPos = Vec3(hp.x, h, hp.y); wreckYaw = roadYawAtWreck + 0.5f;
+        FlattenArea(wreckPos, 5, 6, h);
+        wreckProp0 = (int)props.size();
+        Prop c; c.mesh = m.coach; c.pos = wreckPos; c.yaw = wreckYaw; c.box = Vec2(1.3f, 2.1f); c.height = 2.0f; c.kind = PK_BUILDING;
+        c.drawDist = 1600; c.bound = 4; c.material = MAT_WOOD;
+        AddProp(c);
+        props.back().world = Mat4::RotationZ(-PI / 2 - 0.12f) * Mat4::Translation(Vec3(0, 0.88f, 0)) * Mat4::RotationY(wreckYaw) * Mat4::Translation(wreckPos);
+        // the express box, forced and empty, and the baggage strewn in the snow
+        for (int i = 0; i < 6; i++) {
+            float ang = rng.Range(0, TAU), r = rng.Range(2.5f, 7.0f);
+            Vec3 p = wreckPos + Vec3(cosf(ang) * r, 0, sinf(ang) * r); p.y = Height(p.x, p.z);
+            prop(i < 2 ? m.crate : (i < 4 ? m.barrel : m.crate), p, rng.Range(0, TAU), 0.45f, PK_SMALL, 400, MAT_WOOD);
+        }
+        wreckProp1 = (int)props.size();
+    }
+    // Tanner's cabin: off the road on the valley's lower side, facing the road
+    {
+        Vec2 a = PassPoint(0.555f), b = PassPoint(0.56f);
+        Vec2 dir = Normalize(b - a), perp(-dir.y, dir.x);
+        Vec2 L = a + perp * 55.0f, R = a - perp * 55.0f;
+        Vec2 hp = Height(L.x, L.y) < Height(R.x, R.y) ? L : R;
+        float h = Height(hp.x, hp.y);
+        Vec3 c(hp.x, h, hp.y);
+        FlattenArea(c, 15, 14, h);
+        tannerCabin = c; tannerYaw = FaceYaw(Normalize(a - hp));
+        places.push_back({"Tanner's Cabin", c, 34, 3});
+        Prop cab; cab.mesh = m.cabin; cab.pos = c; cab.yaw = tannerYaw; cab.box = Vec2(3.4f, 2.9f); cab.height = 5; cab.kind = PK_BUILDING;
+        cab.drawDist = 2200; cab.bound = 8; cab.material = MAT_BUILDING;
+        AddWalkIn(cab, INT_CABIN, 6, 5, 5);
+        interiors.back().noStaff = true;
+        tannerInterior = (int)interiors.size() - 1;
+        Vec3 side(cosf(tannerYaw), 0, -sinf(tannerYaw)), front(sinf(tannerYaw + PI), 0, cosf(tannerYaw + PI));
+        (void)front;
+        for (int i = 0; i < 4; i++) {   // woodpile against the wall
+            Vec3 p = c + side * 4.4f + Vec3(0, 0.25f + i * 0.28f, 0) ; p.y += Height(p.x, p.z) - c.y;
+            prop(m.log, p, tannerYaw + PI * 0.5f, 0, PK_SMALL, 300, MAT_DEFAULT);
+        }
+        Vec3 hpst = c - side * 5.5f; hpst.y = Height(hpst.x, hpst.z);
+        prop(m.hitchPost, hpst, tannerYaw, 0.2f, PK_SMALL, 400, MAT_WOOD);
+        Vec3 bp = c - side * 4.2f + Vec3(0, 0, 0); bp.y = Height(bp.x, bp.z);
+        prop(m.barrel, bp + side * 0.0f, 0, 0.45f, PK_SMALL, 300, MAT_WOOD);
     }
 }
 
@@ -467,7 +554,7 @@ void World::PlaceVegetation(Rng& rng) {
                     p.collide = p.scale * 0.9f; p.height = p.scale * 0.8f; p.drawDist = 900; p.bound = p.scale * 1.4f;
                     placed = true; counts[1]++;
                 }
-            } else if (h > 445) {
+            } else if (h > TreeLine(px, pz)) {
                 if (r < 0.025f) {
                     p.mesh = m.rock[rng.Int(0, 1)]; p.scale = rng.Range(1.0f, 3.5f); p.kind = PK_ROCK; p.material = MAT_ROCK;
                     p.collide = p.scale * 0.9f; p.height = p.scale; p.drawDist = 900; p.bound = p.scale * 1.4f; placed = true; counts[1]++;
@@ -523,7 +610,7 @@ void World::PlaceVegetation(Rng& rng) {
 }
 
 void World::BuildMap() {
-    const int N = 512;
+    const int N = kMapRes;
     mapPixels.assign(N * N, 0);
     const float span = kPlayHalf * 2 + 200;
     for (int y = 0; y < N; y++)
@@ -537,7 +624,8 @@ void World::BuildMap() {
             Vec3 c = paper * (0.82f + 0.25f * shade);
             c = Lerp(c, Vec3(0.55f, 0.62f, 0.40f), b.y * 0.55f);        // forest
             c = Lerp(c, Vec3(0.86f, 0.62f, 0.42f), b.x * 0.45f);        // desert
-            if (h > 440) c = Lerp(c, Vec3(0.95f, 0.95f, 0.93f), Saturate((h - 440) / 60));
+            float sl = SnowLine(wx, wz) - 80;
+            if (h > sl) c = Lerp(c, Vec3(0.95f, 0.95f, 0.93f), Saturate((h - sl) / 60));
             // contour lines every 40 m
             float cl = fmodf(h, 40.0f);
             if (cl < 1.6f && h > kWaterLevel) c = c * 0.86f;

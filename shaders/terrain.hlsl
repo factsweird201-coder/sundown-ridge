@@ -64,7 +64,7 @@ static float gCurv = 0;   // set by TerrainPS before TerrainAlbedo
 // snow holds on ledges and fills couloirs (concave gullies) on steep faces; bare rock on spurs
 float SnowCover(float3 P, float slope, float n1)
 {
-    float snowLine = 520.0 + n1 * 90.0;
+    float snowLine = SnowLineAt(P) + n1 * 90.0;
     float above = saturate((P.y - snowLine) / 70.0);
     float hold = saturate((0.48 - slope) * 4.0 + (P.y - snowLine) / 600.0);
     float couloir = saturate(gCurv * 0.22 - 0.15) * saturate((P.y - snowLine + 60.0) / 120.0);

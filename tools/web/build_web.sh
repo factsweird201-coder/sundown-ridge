@@ -7,7 +7,7 @@ python3 tools/embed.py
 mkdir -p build/webobj web/dist
 FLAGS=(-std=c++17 -O2 -ffast-math -DNOMINMAX -Wno-unused-variable -Wno-unused-function -Wno-missing-braces -Wno-c++11-narrowing -Isrc)
 SRCS=(src/Common.cpp src/web/PlatformWeb.cpp src/web/GfxWeb.cpp src/Mesh.cpp src/Renderer.cpp src/Foliage.cpp src/Skinned.cpp src/Environment.cpp
-      src/World.cpp src/WorldMeshes.cpp src/WorldGen.cpp src/Interiors.cpp src/Ui.cpp src/Audio.cpp src/Characters.cpp src/Game.cpp src/GameWorld.cpp src/GameHud.cpp src/Story.cpp src/Law.cpp src/Talk.cpp src/Encounters.cpp src/main.cpp)
+      src/World.cpp src/WorldMeshes.cpp src/WorldGen.cpp src/Interiors.cpp src/Ui.cpp src/Audio.cpp src/Characters.cpp src/Game.cpp src/GameWorld.cpp src/GameHud.cpp src/Story.cpp src/Law.cpp src/Talk.cpp src/Encounters.cpp src/Cutscene.cpp src/main.cpp)
 objs=()
 for f in "${SRCS[@]}"; do
   o=build/webobj/${${f:t}%.cpp}.o

@@ -50,37 +50,133 @@ void World::GenerateHeight(Rng& rng) {
     }
     riverPath.push_back(lakeC);
     (void)p; (void)rng;
+    // the high road: a gently climbing valley from the Elk Pass foothills over the Sawtooth saddle to Whitepine
+    {
+        const Vec2 wp[] = {Vec2(-40, 1000), Vec2(90, 1400), Vec2(30, 1800), Vec2(-150, 2150), Vec2(-270, 2480), Vec2(-330, 2800)};
+        passPath.clear();
+        const int nw = sizeof wp / sizeof wp[0];
+        for (int i = 0; i + 1 < nw; i++)
+            for (int k = 0; k < 8; k++) {
+                float t = k / 8.0f;
+                Vec2 p0 = wp[std::max(0, i - 1)], p1 = wp[i], p2 = wp[i + 1], p3 = wp[std::min(nw - 1, i + 2)];
+                float t2 = t * t, t3 = t2 * t;   // Catmull-Rom
+                passPath.push_back((p1 * 2 + (p2 - p0) * t + (p0 * 2 - p1 * 5 + p2 * 4 - p3) * t2 + (p1 * 3 - p0 - p2 * 3 + p3) * t3) * 0.5f);
+            }
+        passPath.push_back(wp[nw - 1]);
+    }
+    std::vector<float> passLen(passPath.size(), 0);
+    for (size_t i = 1; i < passPath.size(); i++) passLen[i] = passLen[i - 1] + Length(passPath[i] - passPath[i - 1]);
+    passLength = passLen.back();
+    // Thunder Canyon: a deep, terraced gorge winding out of the south-eastern badlands
+    canyonPath.clear();
+    for (int i = 0; i <= 30; i++) {
+        float t = i / 30.0f;
+        Vec2 b(Lerp(1350, 3500, t), Lerp(-1450, -2950, t));
+        Vec2 perp = Normalize(Vec2(1500, 2150));
+        canyonPath.push_back(b + perp * (sinf(t * 11.0f + 0.7f) * 120 + Fbm2(t * 5, 8.1f, 3, s + 7) * 140));
+    }
+    auto bbox = [](const std::vector<Vec2>& path, float pad, Vec2& lo, Vec2& hi) {
+        lo = Vec2(1e9f, 1e9f); hi = Vec2(-1e9f, -1e9f);
+        for (auto& q : path) { lo.x = std::min(lo.x, q.x); lo.y = std::min(lo.y, q.y); hi.x = std::max(hi.x, q.x); hi.y = std::max(hi.y, q.y); }
+        lo = lo - Vec2(pad, pad); hi = hi + Vec2(pad, pad);
+    };
+    Vec2 rLo, rHi, pLo, pHi, cLo, cHi;
+    bbox(riverPath, 380, rLo, rHi); bbox(passPath, 360, pLo, pHi); bbox(canyonPath, 220, cLo, cHi);
+    auto inBox = [](float x, float z, Vec2 lo, Vec2 hi) { return x > lo.x && x < hi.x && z > lo.y && z < hi.y; };
 
     const float half = kWorldSize * 0.5f, texel = kWorldSize / kHeightRes;
     std::vector<float> erodeMask((size_t)kHeightRes * kHeightRes, 0.0f);
+    // the land as raised by noise, before the lake, rivers, valleys and canyon are cut into it
+    auto natural = [&](float x, float z, float* maskOut) -> float {
+        float h = 105 + Fbm2(x / 1100, z / 1100, 4, s) * 55 + Fbm2(x / 260, z / 260, 3, s + 11) * 9 + Fbm2(x / 60, z / 60, 2, s + 12) * 1.5f;
+        // northern mountains (Sawtooth Peaks)
+        float mN = SmoothStep(450, 1500, z + Fbm2(x / 700, 0.5f, 3, s + 21) * 300);
+        if (mN > 0) {
+            float r = Ridged2(x / 820 + 3.1f, z / 820 + 7.7f, 7, s + 31);
+            float big = Fbm2(x / 1600, z / 1600, 3, s + 33) * 0.5f + 0.5f;
+            h += mN * (powf(r, 1.7f) * 720 * (0.55f + big * 0.7f) + 60);
+        }
+        // western foothills (aspen country)
+        float mW = SmoothStep(-500, -1500, x + Fbm2(0.3f, z / 600, 3, s + 41) * 250) * (1 - mN * 0.6f);
+        if (mW > 0) h += mW * (Fbm2(x / 420, z / 420, 5, s + 43) * 0.5f + 0.55f) * 210;
+        // southern badlands: terraced mesas and buttes
+        float mS = SmoothStep(-450, -1250, z + Fbm2(x / 500, 1.7f, 3, s + 51) * 250);
+        if (mS > 0) {
+            float m = Saturate((Fbm2(x / 520, z / 520, 4, s + 53) + 0.05f) * 2.6f);
+            float buttes = Saturate((Fbm2(x / 180, z / 180, 3, s + 57) - 0.25f) * 4.0f) * Saturate(1 - m * 1.5f);
+            h = Lerp(h, 92 + Fbm2(x / 300, z / 300, 3, s + 55) * 10, mS * 0.8f);
+            h += mS * (Terrace(m, 3.0f) * 170 + Terrace(buttes, 2.0f) * 120);
+        }
+        // the Bitterroots: forested ranges rising out of the far western foothills
+        float mWW = SmoothStep(-2200, -3000, x + Fbm2(0.7f, z / 700, 3, s + 45) * 300) * (1 - mN * 0.5f);
+        if (mWW > 0) h += mWW * (powf(Ridged2(x / 560 + 1.3f, z / 560, 6, s + 47), 1.6f) * 430 + 40);
+        // the Painted Hills: high rolling country east of the lake
+        float mEH = SmoothStep(1900, 2700, x + Fbm2(z / 650, 4.1f, 3, s + 65) * 300) * (1 - mS * 0.7f) * (1 - mN * 0.6f);
+        if (mEH > 0) h += mEH * (Fbm2(x / 380, z / 380, 5, s + 67) * 0.5f + 0.5f) * 150;
+        // the far north: the Sawtooth grows into the High Sawtooth, glaciers and all
+        float mHN = SmoothStep(2000, 3000, z + Fbm2(x / 800, 9.3f, 3, s + 25) * 300);
+        if (mHN > 0) h += mHN * powf(Ridged2(x / 900 + 5.5f, z / 900 + 1.2f, 6, s + 27), 1.8f) * 380;
+        // world rim: tall ranges at the edge of the map (their lower slopes are yours to climb)
+        float edge = std::max(fabsf(x), fabsf(z));
+        float mE = SmoothStep(2950, 3800, edge + Fbm2(x / 500, z / 500, 3, s + 61) * 250);
+        if (mE > 0) h += mE * (powf(Ridged2(x / 650, z / 650, 6, s + 63), 1.5f) * 650 + 250);
+        if (maskOut) *maskOut = std::max(std::max(mN, mE), std::max(mW * 0.6f, mWW));
+        return h;
+    };
+    // the high road's floor: follow the valley bottoms, smoothed, with the grade held gentle
+    std::vector<float> passFloor(passPath.size());
+    {
+        const int n = (int)passPath.size();
+        for (int i = 0; i < n; i++) {
+            Vec2 q = passPath[i], dir = Normalize(passPath[std::min(i + 1, n - 1)] - passPath[std::max(i - 1, 0)]), perp(-dir.y, dir.x);
+            float lo = 1e9f;
+            for (float o = -180; o <= 180; o += 20) { Vec2 r = q + perp * o; lo = std::min(lo, natural(r.x, r.y, nullptr) + fabsf(o) * 0.15f); }
+            passFloor[i] = lo;
+        }
+        for (int it = 0; it < 6; it++) {
+            std::vector<float> t2 = passFloor;
+            for (int i = 0; i < n; i++) { float acc = 0, wsum = 0; for (int k = -3; k <= 3; k++) { int j = Clamp((float)(i + k), 0, (float)(n - 1)); float w = 4.0f - fabsf((float)k); acc += t2[j] * w; wsum += w; } passFloor[i] = acc / wsum; }
+        }
+        const float g = 0.16f;
+        for (int pass = 0; pass < 2; pass++)
+            for (int k = 1; k < n; k++) {
+                int i = pass == 0 ? k : n - 1 - k, j = pass == 0 ? i - 1 : i + 1;
+                float L = Length(passPath[i] - passPath[j]);
+                passFloor[i] = Clamp(passFloor[i], passFloor[j] - g * L, passFloor[j] + g * L);
+            }
+    }
     ParallelRows(kHeightRes, [&](int zi) {
         for (int xi = 0; xi < kHeightRes; xi++) {
             float x = -half + (xi + 0.5f) * texel, z = -half + (zi + 0.5f) * texel;
+            float mask = 0;
+            float h = natural(x, z, &mask);
             // rolling prairie
-            float h = 105 + Fbm2(x / 1100, z / 1100, 4, s) * 55 + Fbm2(x / 260, z / 260, 3, s + 11) * 9 + Fbm2(x / 60, z / 60, 2, s + 12) * 1.5f;
-            // northern mountains (Sawtooth Peaks)
-            float mN = SmoothStep(450, 1500, z + Fbm2(x / 700, 0.5f, 3, s + 21) * 300);
-            if (mN > 0) {
-                float r = Ridged2(x / 820 + 3.1f, z / 820 + 7.7f, 7, s + 31);
-                float big = Fbm2(x / 1600, z / 1600, 3, s + 33) * 0.5f + 0.5f;
-                h += mN * (powf(r, 1.7f) * 720 * (0.55f + big * 0.7f) + 60);
+            // the high road's valley: a road bed on the smoothed floor, the range cut back from it
+            if (inBox(x, z, pLo, pHi)) {
+                float dp = 1e9f, floorH = 0, tp = 0;
+                for (size_t i = 0; i + 1 < passPath.size(); i++) {
+                    float t; float d = SegDist(Vec2(x, z), passPath[i], passPath[i + 1], &t);
+                    if (d < dp) { dp = d; floorH = Lerp(passFloor[i], passFloor[i + 1], t); tp = Lerp(passLen[i], passLen[i + 1], t) / passLen.back(); }
+                }
+                float w = 32 + 14 * sinf(tp * 17.0f);
+                float cut = SmoothStep(w + 260, w, dp);
+                float surface = floorH + std::max(0.0f, dp - w) * 0.45f;
+                if (h > surface) h = Lerp(h, surface + (h - surface) * Lerp(0.02f, 0.3f, SmoothStep(w, w + 260, dp)), cut);
+                else h = Lerp(h, surface, SmoothStep(w + 50, w, dp));   // a causeway across the dips
+                mask *= 1 - cut * 0.85f;   // keep the floor smooth
             }
-            // western foothills (aspen country)
-            float mW = SmoothStep(-500, -1500, x + Fbm2(0.3f, z / 600, 3, s + 41) * 250) * (1 - mN * 0.6f);
-            if (mW > 0) h += mW * (Fbm2(x / 420, z / 420, 5, s + 43) * 0.5f + 0.55f) * 210;
-            // southern badlands: terraced mesas and buttes
-            float mS = SmoothStep(-450, -1250, z + Fbm2(x / 500, 1.7f, 3, s + 51) * 250);
-            if (mS > 0) {
-                float m = Saturate((Fbm2(x / 520, z / 520, 4, s + 53) + 0.05f) * 2.6f);
-                float buttes = Saturate((Fbm2(x / 180, z / 180, 3, s + 57) - 0.25f) * 4.0f) * Saturate(1 - m * 1.5f);
-                h = Lerp(h, 92 + Fbm2(x / 300, z / 300, 3, s + 55) * 10, mS * 0.8f);
-                h += mS * (Terrace(m, 3.0f) * 170 + Terrace(buttes, 2.0f) * 120);
+            // Thunder Canyon
+            if (inBox(x, z, cLo, cHi)) {
+                float dc = 1e9f;
+                for (size_t i = 0; i + 1 < canyonPath.size(); i++) dc = std::min(dc, SegDist(Vec2(x, z), canyonPath[i], canyonPath[i + 1]));
+                if (dc < 200) {
+                    float floorC = 66 + Fbm2(x / 200, z / 200, 2, s + 9) * 3;
+                    float wallT = Saturate((dc - 22) / 170);
+                    float hc = floorC + (h - floorC) * Terrace(powf(wallT, 0.7f), 4.0f);
+                    h = std::min(h, Lerp(hc, h, SmoothStep(160, 200, dc)));
+                }
             }
-            // world rim: tall ranges outside the playable area
-            float edge = std::max(fabsf(x), fabsf(z));
-            float mE = SmoothStep(1650, 2500, edge + Fbm2(x / 500, z / 500, 3, s + 61) * 250);
-            if (mE > 0) h += mE * (powf(Ridged2(x / 650, z / 650, 6, s + 63), 1.5f) * 650 + 250);
-            erodeMask[(size_t)zi * kHeightRes + xi] = std::max(mN, std::max(mE, mW * 0.6f));
+            erodeMask[(size_t)zi * kHeightRes + xi] = mask;
 
             // lake basin with a ragged shoreline
             Vec2 q(x, z);
@@ -94,6 +190,7 @@ void World::GenerateHeight(Rng& rng) {
             }
             // river: wide valley + channel
             float dr = 1e9f, tr = 0;
+            if (inBox(x, z, rLo, rHi))
             for (size_t i = 0; i + 1 < riverPath.size(); i++) {
                 float t; float d = SegDist(q, riverPath[i], riverPath[i + 1], &t);
                 if (d < dr) { dr = d; tr = (i + t) / (riverPath.size() - 1); }
@@ -192,11 +289,49 @@ void World::Erode(const std::vector<float>& mask) {
     LOG("Erosion: %d droplets in %.0f ms", done, GetTickCount() - t0);
 }
 
+void World::IndexRoads() {
+    roadGrid.assign((size_t)kRoadGrid * kRoadGrid, {});
+    const float half = kWorldSize * 0.5f;
+    for (size_t i = 0; i < roads.size(); i++) {
+        const RoadSegment& r = roads[i];
+        int x0 = (int)((std::min(r.a.x, r.b.x) - kRoadCell + half) / kRoadCell), x1 = (int)((std::max(r.a.x, r.b.x) + kRoadCell + half) / kRoadCell);
+        int z0 = (int)((std::min(r.a.y, r.b.y) - kRoadCell + half) / kRoadCell), z1 = (int)((std::max(r.a.y, r.b.y) + kRoadCell + half) / kRoadCell);
+        for (int z = std::max(0, z0); z <= std::min(kRoadGrid - 1, z1); z++)
+            for (int x = std::max(0, x0); x <= std::min(kRoadGrid - 1, x1); x++) {
+                Vec2 c(-half + (x + 0.5f) * kRoadCell, -half + (z + 0.5f) * kRoadCell);
+                if (SegDist(c, r.a, r.b) < kRoadCell * 1.42f) roadGrid[(size_t)z * kRoadGrid + x].push_back((int)i);
+            }
+    }
+}
+
+// distance to the nearest road; exact up to ~64 m, beyond that it may report "far" (1e9)
 float World::RoadDistance(float x, float z) const {
     float best = 1e9f;
     Vec2 p(x, z);
-    for (auto& r : roads) best = std::min(best, SegDist(p, r.a, r.b));
+    if (roadGrid.empty()) { for (auto& r : roads) best = std::min(best, SegDist(p, r.a, r.b)); return best; }
+    const float half = kWorldSize * 0.5f;
+    int cx = (int)((x + half) / kRoadCell), cz = (int)((z + half) / kRoadCell);
+    if (cx < 0 || cz < 0 || cx >= kRoadGrid || cz >= kRoadGrid) return best;
+    for (int i : roadGrid[(size_t)cz * kRoadGrid + cx]) best = std::min(best, SegDist(p, roads[i].a, roads[i].b));
     return best;
+}
+
+Vec2 World::PassPoint(float t) const {
+    if (passPath.size() < 2) return Vec2(0, 1500);
+    float total = 0;
+    for (size_t i = 1; i < passPath.size(); i++) total += Length(passPath[i] - passPath[i - 1]);
+    float want = Saturate(t) * total, acc = 0;
+    for (size_t i = 1; i < passPath.size(); i++) {
+        float L = Length(passPath[i] - passPath[i - 1]);
+        if (acc + L >= want) return Lerp(passPath[i - 1], passPath[i], (want - acc) / std::max(L, 1e-3f));
+        acc += L;
+    }
+    return passPath.back();
+}
+
+float World::TreeLine(float x, float z) const {
+    // the warm south tops out low; the wet north and the Bitterroots carry timber high up the slopes
+    return 445 + 360 * SmoothStep(1300, 2300, z) + 180 * SmoothStep(-2100, -2900, x);
 }
 
 void World::FlattenArea(const Vec3& c, float r, float falloff, float h) {
@@ -225,20 +360,34 @@ void World::CarveRiverAndRoads(Rng& rng) {
         Vec2 c(T.center.x, T.center.z), dirS(cosf(T.yaw), -sinf(T.yaw));
         roads.push_back({c - dirS * T.halfLen, c + dirS * T.halfLen});
     }
-    for (auto& d : dests) {
-        Vec2 a = town;
-        int n = 14;
+    auto route = [&](Vec2 a, Vec2 d, float wigAmt) {
+        int n = std::max(4, (int)(Length(d - a) / 95));
         Vec2 prev = a;
         for (int i = 1; i <= n; i++) {
             float t = (float)i / n;
             Vec2 b(Lerp(a.x, d.x, t), Lerp(a.y, d.y, t));
             Vec2 perp = Normalize(Vec2(-(d.y - a.y), d.x - a.x));
-            float wig = (i == n) ? 0 : Fbm2(t * 4 + d.x * 0.01f, d.y * 0.01f, 3, seed + 81) * 140 * sinf(t * PI);
+            float wig = (i == n) ? 0 : Fbm2(t * 4 + d.x * 0.01f, d.y * 0.01f, 3, seed + 81) * wigAmt * sinf(t * PI);
             b += perp * wig;
             roads.push_back({prev, b});
             prev = b;
         }
+    };
+    for (auto& d : dests) route(town, d, 140);
+    auto tc = [&](size_t t) { return Vec2(towns[t].center.x, towns[t].center.z); };
+    if (towns.size() > 4 && passPath.size() > 2) {   // Elk Pass up the high road to Whitepine
+        Vec2 e = tc(1);
+        size_t k = 0; float kd = 1e9f;
+        for (size_t i = 0; i < passPath.size(); i++) if (Length(passPath[i] - e) < kd) { kd = Length(passPath[i] - e); k = i; }
+        if (k + 1 < passPath.size() && Dot(passPath[k + 1] - passPath[k], passPath[k] - e) < 0) k++;   // don't double back
+        roads.push_back({e, passPath[k]});
+        for (size_t i = k; i + 1 < passPath.size(); i++) roads.push_back({passPath[i], passPath[i + 1]});
+        roads.push_back({passPath.back(), tc(4)});
     }
+    if (towns.size() > 5) route(Vec2(1150, -700), tc(5), 160);   // on east from the badlands road to Sweetwater
+    if (towns.size() > 6) route(tc(2), tc(6), 150);               // Copper Gulch south to Bitter Springs
+    if (towns.size() > 6) route(tc(5), Vec2(2350, -1150), 120);    // and a cattle trail down toward the canyon country
+    IndexRoads();
     (void)rng;
     // Smooth the terrain along roads: blend towards a low-pass height.
     const float half = kWorldSize * 0.5f, texel = kWorldSize / kHeightRes;
@@ -293,7 +442,8 @@ void World::ComputeBiomes() {
             Vec3 n = Normal(x, z);
             float desert = SmoothStep(-400, -1100, z + Fbm2(x / 400, 2.2f, 3, seed + 51) * 260);
             // forests: mid-altitude slopes in the north and west, groves elsewhere
-            float alt = SmoothStep(115, 165, h) * SmoothStep(445, 380, h);
+            float tl = TreeLine(x, z);
+            float alt = SmoothStep(115, 165, h) * SmoothStep(tl, tl - 65, h);
             float patches = Fbm2(x / 380, z / 380, 4, seed + 91) * 0.5f + 0.5f;
             float forest = alt * Saturate(patches * 1.8f - 0.35f) * Saturate(n.y * 3 - 1.7f);
             forest = std::max(forest, Saturate(patches * 2.2f - 1.45f) * (1 - desert));   // scattered groves

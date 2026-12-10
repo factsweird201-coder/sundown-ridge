@@ -26,6 +26,7 @@ struct Environment {
     float cloudCover = 0.35f, cloudTarget = 0.35f;
     float wind = 0.6f, gust = 0;
     float rain = 0, rainTarget = 0;
+    float snow = 0;              // snow falling where the camera is (set by the game each frame)
     float fogDensity = 0.00022f;
     float cloudScroll = 0, windPhase = 0;
     // derived

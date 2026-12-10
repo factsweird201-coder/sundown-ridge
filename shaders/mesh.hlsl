@@ -173,6 +173,7 @@ float4 MeshPS(VOut i, bool front : SV_IsFrontFace) : SV_Target
         if (Hash12(i.pos.xy) > saturate((camD - 0.5) / 0.9)) discard;
         float cao = saturate((i.fol.w - 2.0) / 0.4);
         float3 alb = tf.rgb * i.col.rgb;
+        alb = lerp(alb, kSnowAlbedo, PropSnow(P, N.y * 0.55 + 0.55) * 0.85);   // snow-laden boughs
         float3 V = normalize(camPos.xyz - P);
         float shadowF = misc.w > 0.5 ? 1.0 : SunShadow(P, N);
         shadowF = lerp(shadowF, 1.0, 0.22);   // some light always filters through the leaves
@@ -201,6 +202,7 @@ float4 MeshPS(VOut i, bool front : SV_IsFrontFace) : SV_Target
         ratio = lerp(ratio, Luma(ratio).xxx, 0.35);
         float3 alb = ratio * i.col.rgb;
         float3 Nb = normalize(N + tnW * 1.2);
+        alb = lerp(alb, kSnowAlbedo, PropSnow(P, Nb.y));
         float shadowB = misc.w > 0.5 ? 1.0 : SunShadow(P, N);
         float3 cb = ShadeSurface(alb, Nb, P, shadowB, ao * lerp(1.0, ta.a, 0.8), 16, 0.04, 0.15);
         cb = lerp(cb, float3(1.2, 0.25, 0.15), i.prm.y);
@@ -211,6 +213,7 @@ float4 MeshPS(VOut i, bool front : SV_IsFrontFace) : SV_Target
     {
         float n = NoiseP(P.xz * 0.21 + P.y * 0.13);
         albedo *= 0.8 + 0.45 * n;
+        albedo = lerp(albedo, kSnowAlbedo, PropSnow(P, N.y * 0.55 + 0.55) * 0.8);
         float3 V = normalize(camPos.xyz - P);
         float trans = pow(saturate(dot(-V, sunDir.xyz)), 4.0) * 0.6;
         albedo += i.col.rgb * trans * 0.8;
@@ -653,6 +656,10 @@ float4 MeshPS(VOut i, bool front : SV_IsFrontFace) : SV_Target
         s.rough = 0.75;
     }
 
+    // snow on roofs, rails, rocks and wagons up in the high country (not on people)
+    float snowable = (mid == 14 || mid == 2 || mid == 6 || mid == 0) ? 1.0 : 0.0;
+    float snw = PropSnow(P, s.N.y) * snowable;
+    s.albedo = lerp(s.albedo, kSnowAlbedo, snw); s.rough = lerp(s.rough, 0.55, snw); s.metal *= 1 - snw;
     float shadow = misc.w > 0.5 ? 1.0 : SunShadow(P, N);
     float3 c = ShadePBR(s, P, shadow) + extra;
     // emissive (windows, lanterns, campfire embers, muzzle flash)

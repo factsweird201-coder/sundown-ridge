@@ -62,6 +62,7 @@ struct Vec2 {
 inline float Dot(Vec2 a, Vec2 b) { return a.x * b.x + a.y * b.y; }
 inline float Length(Vec2 a) { return sqrtf(Dot(a, a)); }
 inline Vec2 Normalize(Vec2 a) { float l = Length(a); return l > 1e-6f ? a / l : Vec2(0, 0); }
+inline Vec2 Lerp(Vec2 a, Vec2 b, float t) { return a + (b - a) * t; }
 
 struct Vec3 {
     float x = 0, y = 0, z = 0;

@@ -29,7 +29,7 @@ VOut GrassVS(VIn v, uint inst : SV_InstanceID)
     // where does grass grow?
     float n = FbmTex(xz / 40.0);
     float grow = saturate(1 - bio.r * 1.6) * saturate((Nt.y - 0.78) * 8.0) * saturate((h - worldInfo.z - 0.4) * 2.0);
-    grow *= saturate(1 - bio.a * 2.5) * saturate((500.0 - h) / 50.0);
+    grow *= saturate(1 - bio.a * 2.5) * saturate((SnowLineAt(float3(xz.x, h, xz.y)) - 20.0 - h) / 50.0);
     grow *= saturate(0.35 + n * 1.2 + bio.b * 0.6) * saturate(1 - bio.g * 0.55);
     if (dp1.w > 0.5) grow *= saturate((bio.b - 0.25) * 3.0) * step(0.86, Hash12(base * 3.17));   // flowers: meadows only, sparse
     float keep = step(Hash12(base * 1.37), dp1.z * grow * 1.15);

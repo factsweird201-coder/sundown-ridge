@@ -115,7 +115,7 @@ void Game::UpdateHunter(Npc& n, float dt, float dist) {
 }
 
 void Game::UpdateEncounters(float dt) {
-    if (state != GS_PLAY) return;
+    if (state != GS_PLAY || cutActive || chapter == 1) return;
     Vec3 p = pl.mounted ? horse.a.pose.pos : pl.pos;
     // ---- encounters in progress
     for (auto& v : npcs) {

@@ -4,10 +4,11 @@
 #include "Interiors.h"
 #include "Common.h"
 
-constexpr float kWorldSize = 6144.0f;    // extent of the height field (m)
-constexpr float kPlayHalf = 2000.0f;     // playable area is [-kPlayHalf, kPlayHalf]^2
-constexpr int kHeightRes = 2048;         // ~3 m per texel
-constexpr int kBiomeRes = 1024;
+constexpr float kWorldSize = 9216.0f;    // extent of the height field (m)
+constexpr float kPlayHalf = 3400.0f;     // playable area is [-kPlayHalf, kPlayHalf]^2 (you can roam 250 m past it)
+constexpr int kHeightRes = 2560;         // ~3.6 m per texel
+constexpr int kBiomeRes = 1280;
+constexpr int kMapRes = 1024;           // parchment map texture
 constexpr float kWaterLevel = 62.0f;
 
 class Renderer;
@@ -42,14 +43,14 @@ struct Place {
 struct RoadSegment { Vec2 a, b; };
 
 // a walk-in building (layout in Interiors.h); pos = foundation base centre, yaw as its prop
-struct Interior { Vec3 pos; float yaw = 0, w = 0, d = 0, h = 0, fz = 0, ceil = 3.6f; int type = 0, prop = -1, town = -1; InteriorShape s; };
+struct Interior { Vec3 pos; float yaw = 0, w = 0, d = 0, h = 0, fz = 0, ceil = 3.6f; int type = 0, prop = -1, town = -1; InteriorShape s; bool noStaff = false; };
 
 // a settlement: Harlow's Rest is towns[0]; the street runs along A = (cos yaw, 0, -sin yaw) through the centre
 struct Town {
     std::string name, store, saloon, hotel;   // and what their businesses are called
     Vec3 center; float yaw = 0, radius = 175, halfLen = 130;
     Vec3 board, stable;                       // bounty board and livery (shop spots)
-    int theme = 0;                            // 0 prairie, 1 desert mining, 2 mountain, 3 river
+    int theme = 0;                            // 0 prairie, 1 desert mining, 2 mountain, 3 river, 4 snowbound
 };
 
 class World {
@@ -90,13 +91,22 @@ public:
     int TownOf(const Vec3& p, float extra = 0) const;        // which town p is in, or -1
     int NearestTown(const Vec3& p) const;
     u32 seed = 1;
+    std::vector<Vec2> passPath;              // the high road from Elk Pass over the Sawtooth to Whitepine
+    Vec3 tannerCabin, wreckPos;              // the prologue: Mose Tanner's cabin and the Express coach wreck below the saddle
+    float tannerYaw = 0, wreckYaw = 0, roadYawAtWreck = 0;
+    int tannerInterior = -1;
+    Vec2 PassPoint(float t) const;           // a point along it, t in 0..1 by length
+    float passLength = 1;
+    int wreckProp0 = -1, wreckProp1 = -1;    // the wreck's props [first, last)
+    float TreeLine(float x, float z) const;  // highest ground trees grow on here
+    float SnowLine(float x, float z) const { (void)x; return 520 - 640 * Saturate((z - 1250) / 1000); }   // as SnowLineAt (common.hlsli)
 
     // mesh ids
     struct {
         int pine[3], pineLod, aspen[2], aspenLod, oak, oakLod, deadTree, cactus, shrub, juniper, rock[4], log, grassTuft;
         int saloon, store, sheriff, hotel, house[2], barn, church, waterTower, windmillBase, windmillBlades, stable;
         int bank, boardwalk, hitchPost, barrel, crate, lamp, wagon, fence, tent, campfire, cabin, cairn, flag, signpost, bounty;
-        int bigRock, mesa, trough, well, bench;
+        int bigRock, mesa, trough, well, bench, coach;
     } m{};
     int windmillPropIndex = -1;
 
@@ -111,6 +121,7 @@ private:
     int curTown = -1;   // set while a town is being built: walk-ins get tagged with it
     void PlacePlaces(Rng& rng);
     void PlaceVegetation(Rng& rng);
+    void PlaceHighRoad(Rng& rng);
     void BuildMap();
     void AddProp(Prop p);
     void AddWalkIn(Prop pr, int type, float w, float d, float h);   // a building you can go into: shell, colliders, Interior
@@ -125,6 +136,11 @@ private:
     static constexpr float kCell = 64.0f;
     static constexpr int kGrid = (int)(kWorldSize / kCell);
     std::vector<std::vector<int>> grid;
-    std::vector<Vec2> riverPath;
+    std::vector<Vec2> riverPath, canyonPath;
+    // roads bucketed by 64 m cell, so RoadDistance (exact below 64 m) stays cheap on the big map
+    static constexpr float kRoadCell = 64.0f;
+    static constexpr int kRoadGrid = (int)(kWorldSize / kRoadCell);
+    std::vector<std::vector<int>> roadGrid;
+    void IndexRoads();
 };
 extern World g_world;
