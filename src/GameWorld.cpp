@@ -128,13 +128,17 @@ void Game::SpawnTownsfolk() {
         npcs.push_back(n);
     }
     // the people who work inside: bartender, storekeepers, teller, clerk, deputy, and a few regulars
-    static const char* jobLines[6][3] = {
+    static const char* jobLines[10][3] = {
         {"Help you find somethin'?", "Fresh coffee and cartridges in this week.", "Cash only, friend."},
         {"What'll it be?", "Whiskey's two bits. Don't start nothin'.", "You look like you could use a drink."},
         {"Deal you in next hand?", "Mind your business, stranger.", "*hic* Evenin'."},
         {"Need a room? Clean sheets.", "Sign the ledger, if you please.", "Bath's extra."},
         {"Your money's safe with us.", "Next, please.", "Mind the line."},
         {"Sheriff's out back. What d'you need?", "Keep your iron holstered in town.", "Got a cell with your name on it if you cause trouble."},
+        {"This is my home, mister.", "Wipe your boots, would you?", "Ain't got much, but it's mine."},
+        {"All are welcome in the Lord's house.", "Service is Sunday, sunup.", "Leave your sins at the door, son."},
+        {"Mind the mare, she kicks.", "Hay don't stack itself.", "Boss is up at the house."},
+        {"Shh. The Reverend's speakin'.", "Pray for rain, friend.", "Bless you, stranger."},
     };
     for (size_t bi = 0; bi < g_world.interiors.size(); bi++) {
         const Interior& in = g_world.interiors[bi];
@@ -144,12 +148,13 @@ void Game::SpawnTownsfolk() {
             Npc n; n.role = sp.job == 5 ? ROLE_SHERIFF : ROLE_TOWN; n.state = NS_IDLE; n.staff = true;
             n.outfit = RandomOutfit(r, n.role);
             if (sp.job == 5) n.name = "Deputy";
+            if (sp.job == 7) { n.name = "Reverend Hale"; n.outfit.coat = SrgbToLinear(Hex(0x141210)); n.outfit.hasCoat = true; n.outfit.hasHat = false; }
             n.pose.pos = g_world.InteriorPoint((int)bi, sp.x, sp.z);
             n.home = n.pose.pos; n.target = n.pose.pos;
             n.homeYaw = n.pose.yaw = WrapAngle(in.yaw + sp.yaw);
             n.sitting = n.postSit = sp.sit; n.pose.sitting = sp.sit;
             n.hp = 60; n.maxHp = 60;
-            n.say = jobLines[std::min(sp.job, 5)][r.Int(0, 2)];
+            n.say = jobLines[std::min(sp.job, 9)][r.Int(0, 2)];
             npcs.push_back(n);
         }
     }
@@ -995,7 +1000,9 @@ void Game::DrawActors() {
     if (act >= 0) {
         const Interior& in = g_world.interiors[act];
         r.indoorA = Vec4(in.pos.x, in.pos.z, cosf(in.yaw), sinf(in.yaw));
-        r.indoorB = Vec4(in.w * 0.5f - kWallT, in.d * 0.5f - kWallT, in.pos.y, in.pos.y + in.ceil + 0.1f);
+        r.indoorB = Vec4(in.w * 0.5f - in.s.wallT, in.d * 0.5f - in.s.wallT, in.pos.y, in.pos.y + in.ceil + 0.1f);
+        r.indoorC = Vec4(in.s.doorHalf, in.s.doorTop, (float)in.s.sideWin, in.s.winSpacing);
+        r.indoorD = Vec4(in.s.winHalf, in.s.winY0, in.s.winY1, in.s.ambient);
         const InteriorLayout L = GetInteriorLayout(in.type, in.w, in.d, in.h);
         int k = 0;
         for (const Furn& f : L.furn) {
@@ -1006,7 +1013,7 @@ void Game::DrawActors() {
                 k++;
             } else if (f.k == F_STOVE) {
                 float fl = 0.8f + 0.2f * sinf(realTime * 11 + k) * sinf(realTime * 6.7f);
-                Vec3 p = g_world.InteriorPoint(act, f.x, f.z); p.y = in.pos.y + kFloorY + 0.4f;
+                Vec3 p = g_world.InteriorPoint(act, f.x, f.z); p.y = in.pos.y + in.s.floor + 0.4f;
                 Vec3 fw = Vec3(sinf(in.yaw + f.yaw), 0, cosf(in.yaw + f.yaw));
                 ls.push_back({p - fw * 0.5f, 3.0f, Vec3(0.9f, 0.34f, 0.08f) * fl, -0.5f, 1});
             }

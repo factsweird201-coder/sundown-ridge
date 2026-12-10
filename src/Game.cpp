@@ -96,7 +96,7 @@ void Game::NewGame() {
 void Game::StartPlaying() {
     state = GS_PLAY; screen = SCR_NONE;
     camYaw = pl.mounted ? horse.a.pose.yaw : pl.yaw; camPitch = 0.1f;
-    camSmoothTarget = PlayerHead();
+    camSmoothTarget = PlayerHead(); camSmoothYPrev = camSmoothTarget.y; camPullD = 0;
     fadeIn = 1;
     g_audio.SetMusic(MUSIC_CALM);
 }
@@ -438,7 +438,11 @@ void Game::UpdatePlayer(float dt, float realDt) {
     Vec3 f = YawToDir(camYaw), r(cosf(camYaw), 0, -sinf(camYaw));
     Vec3 wish = mvLen > 0.01f ? Normalize(f * mv.y + r * mv.x) : Vec3();
     bool wantSprint = (in.Down(VK_SHIFT) || in.PadDown(PAD_A | PAD_LS)) && mvLen > 0.3f && !pl.aiming;
-    if (pl.stamina <= 1) wantSprint = false;
+    // winded: once the stamina is spent, no sprinting until it has come back a good way (it used to flick
+    // on and off every few frames at empty, pulsing the speed and the FOV: a shaky camera)
+    if (pl.stamina <= 1) pl.winded = true;
+    if (pl.stamina > 30) pl.winded = false;
+    if (pl.winded) wantSprint = false;
     if (wantSprint && pl.crouch) pl.crouch = false;
     pl.sprinting = wantSprint;
     float wh = g_world.Height(pl.pos.x, pl.pos.z);
@@ -488,7 +492,7 @@ void Game::UpdatePlayer(float dt, float realDt) {
             if (!pl.grounded && pl.vel.y < -11) DamagePlayer((-pl.vel.y - 11) * 9, pl.pos);   // falls hurt
             pl.pos.y = ground; pl.vel.y = 0; pl.grounded = true;
         } else if (pl.pos.y > ground + 0.35f) pl.grounded = false;
-        else if (pl.grounded) pl.pos.y = ground;
+        else if (pl.grounded) { pl.pos.y = ground; pl.vel.y = 0; }   // downhill: stay planted, no fall speed build-up
     }
     // facing
     pl.speed = Length(Vec3(pl.vel.x, 0, pl.vel.z));
@@ -695,7 +699,11 @@ void Game::UpdateCamera(float realDt) {
     Vec3 target = PlayerHead() + Vec3(0, (pl.mounted ? 0.15f : 0.08f) + pl.aimBlend * 0.14f, 0);
     if (Distance(camSmoothTarget, target) > 6) camSmoothTarget = target;
     camSmoothTarget = Approach(camSmoothTarget, target, pl.mounted ? 14.0f : 20.0f, realDt);
-    camSmoothTarget.y = Approach(camSmoothTarget.y, target.y, 30, realDt);
+    // height follows softer than the ground: running over bumps and up the porch step shouldn't jolt the view
+    float yRate = pl.mounted ? 9.0f : (pl.grounded ? 8.0f : 14.0f);
+    if (fabsf(camSmoothYPrev - target.y) > 4) camSmoothYPrev = target.y;
+    camSmoothTarget.y = Approach(camSmoothYPrev, target.y, yRate, realDt);
+    camSmoothYPrev = camSmoothTarget.y;
     Vec3 fwd = YawPitchToDir(camYaw, camPitch);
     Vec3 right(cosf(camYaw), 0, -sinf(camYaw));
     Vec3 pivot = camSmoothTarget + right * camShoulder;
@@ -708,12 +716,16 @@ void Game::UpdateCamera(float realDt) {
     int inside = g_world.InteriorAt(pl.pos, 0.3f);
     if (inside >= 0 && !pl.mounted) maxD = std::min(maxD, 2.3f);
     maxD = std::max(0.4f, maxD);
+    // pull in at once when something gets between us (no clipping), ease back out: posts and rails
+    // sliding past used to snap the camera in and out every few steps
+    if (maxD < camPullD || camPullD <= 0) camPullD = maxD; else camPullD = Approach(camPullD, maxD, 3.5f, realDt);
+    maxD = camPullD;
     Vec3 pos = pivot + back * maxD;
     pos.y = std::max(pos.y, g_world.Height(pos.x, pos.z) + 0.35f);
     if (inside >= 0) {
         const Interior& in = g_world.interiors[inside];
         pos.y = std::min(pos.y, in.pos.y + in.ceil - 0.3f);
-        pos.y = std::max(pos.y, in.pos.y + kFloorY + 0.4f);
+        pos.y = std::max(pos.y, in.pos.y + in.s.floor + 0.4f);
     }
     if (shake > 0) {
         shake = std::max(0.0f, shake - realDt * 2.5f);

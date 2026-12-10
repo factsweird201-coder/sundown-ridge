@@ -46,7 +46,7 @@ VOut GrassVS(VIn v, uint inst : SV_InstanceID)
     float far = saturate((dist - 18.0) / 60.0);
     float3 lp = v.pos * scale;
     lp.xz *= 1.0 + far * 0.9;
-    if (far > 0.5 && v.col.b * 16.0 < 4.0) lp = 0;
+    if (far > 0.3 + 0.6 * Hash12(base * 2.13) && v.col.b * 16.0 < 4.0) lp = 0;   // thin out clump by clump, no ring
     float3 p = float3(lp.x * cs - lp.z * sn, lp.y, lp.x * sn + lp.z * cs);
 
     // ---- wind: gusts travel downwind as broad waves, ripples ride on top, each blade
@@ -63,7 +63,8 @@ VOut GrassVS(VIn v, uint inst : SV_InstanceID)
     float2 bdir = float2(wd.x * cos(swirl) - wd.y * sin(swirl), wd.x * sin(swirl) + wd.y * cos(swirl));
     float ph = v.col.r * 6.2831 + rnd.x * 6.2831;
     float stiff = lerp(0.75, 1.25, v.col.g);
-    float flutter = sin(tw * 6.5 + ph) * 0.05 + sin(tw * 10.7 + ph * 1.7) * 0.025;
+    float flutter = (sin(tw * 6.5 + ph) * 0.05 + sin(tw * 10.7 + ph * 1.7) * 0.025) * (1 - far);   // far blades are sub-pixel: fluttering them only sparkles
+    ripple *= 1 - far * 0.7;
     float theta = 0.08 + 0.22 * strength + gust * (0.25 + 0.75 * strength) * (0.7 + 0.5 * windInfo.w) + ripple * 0.3 * (0.3 + strength) + flutter * (0.5 + strength);
     theta = clamp(theta / stiff, -0.25, 1.3);
     float tb = v.col.a;
@@ -85,7 +86,7 @@ VOut GrassVS(VIn v, uint inst : SV_InstanceID)
     float bh = Hash12(base * 5.3 + v.col.r * 7.0);
     col *= lerp(float3(0.92, 1.0, 0.9), float3(1.08, 0.98, 0.86), bh);
     col = lerp(col, float3(0.62, 0.52, 0.30), tip * tip * saturate(bh * 1.6 - 0.6) * (1 - bio.b * 0.7));
-    col = lerp(col * 0.38, col * 1.12, tip);
+    col = lerp(col * lerp(0.38, 0.68, far), col * lerp(1.12, 0.98, far), tip);   // base-to-tip contrast fades out with distance
     col *= 1.0 + gust * 0.16 * tip;       // gust waves read as light rolling across the field
     if (dp1.w > 0.5)
     {

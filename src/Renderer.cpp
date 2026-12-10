@@ -10,7 +10,7 @@ struct FrameConstants {
     Vec4 lightPos[16], lightCol[16];
     Vec4 lightInfo;
     Vec4 indoorA, indoorB;   // walk-in building around the camera/player: centre xz, cos/sin yaw | half extents, floor y, ceiling y
-    Vec4 indoorC;            // x: window offset on the front wall
+    Vec4 indoorC, indoorD;   // doorway half width/top, side window count/spacing | window half width, y0, y1
 };
 
 // ------------------------------------------------------------------ camera
@@ -770,7 +770,7 @@ void Renderer::WriteFrameCB(void* dst, const Mat4& vp, const Mat4& ivp, const Ve
     int cnt = std::min(n, 16);
     for (int i = 0; i < cnt; i++) { f.lightPos[i] = lights[order[i].second * 2]; f.lightCol[i] = lights[order[i].second * 2 + 1]; }
     f.lightInfo = Vec4((float)cnt, matTexA.srv != kInvalid ? 1.0f : 0.0f, settings.volumetricClouds ? 1.0f : 0.0f, cloudHistory ? 1.0f : 0.0f);
-    f.indoorA = indoorA; f.indoorB = indoorB; f.indoorC = indoorC;
+    f.indoorA = indoorA; f.indoorB = indoorB; f.indoorC = indoorC; f.indoorD = indoorD;
 }
 
 void Renderer::DrawTerrain(const std::vector<Vec4>& patches, bool shadow) {

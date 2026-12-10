@@ -150,7 +150,7 @@ public:
     void Render();
     void RequestScreenshot() { screenshotRequested = true; }
     Vec4 indoorA, indoorB;   // set by the game each frame (indoorB.x <= 0: none)
-    Vec4 indoorC;            // x: building half width incl. walls, y: front window offset
+    Vec4 indoorC, indoorD;   // doorway half width/top, side window count/spacing | window half width, y0, y1
     float exposureMul = 1;   // eye adaptation on top of the sky-driven exposure (indoors)
     float dynScale = 1.0f;   // dynamic-resolution factor on top of settings.renderScale (browser build)
     void AfterPresent();            // writes a pending screenshot

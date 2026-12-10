@@ -85,7 +85,7 @@ struct MenuItem { std::string label, detail; int price = 0; bool enabled = true;
 struct Player {
     Vec3 pos, vel;
     float yaw = 0, speed = 0, walkPhase = 0;
-    bool grounded = true, crouch = false, sprinting = false, mounted = false, swimming = false;
+    bool grounded = true, crouch = false, sprinting = false, mounted = false, swimming = false, winded = false;
     float health = 100, stamina = 100, steady = 100;
     float healthCore = 100, staminaCore = 100, steadyCore = 100;
     int money = 18;
@@ -153,7 +153,7 @@ public:
     // ---------------------------------------------------------------- shared state
     float timeScale = 1, worldTime = 0, realTime = 0;
     float camYaw = 0, camPitch = 0.12f, camDist = 3.4f, camShoulder = 0.55f, camIdle = 0;
-    Vec3 camSmoothTarget;
+    Vec3 camSmoothTarget; float camSmoothYPrev = 0, camPullD = 0;
     bool cinematic = false; float cineT = 0; int cineShot = 0;
     Vec3 aimPoint; bool aimOnTarget = false;
     float aimKeyT = 0; bool aimLock = false;   // Q: hold to aim, tap to lock aim on (trackpad play)

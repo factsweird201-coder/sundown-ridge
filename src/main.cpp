@@ -42,7 +42,7 @@ static void Tour(float t, float prevT) {
         G.horse.a.pose.pos = G.pl.pos + Vec3(cosf(yaw) * 2.5f, 0, -sinf(yaw) * 2.5f);
         G.horse.a.pose.pos.y = g_world.Height(G.horse.a.pose.pos.x, G.horse.a.pose.pos.z);
         G.horse.a.pose.yaw = yaw; G.pl.mounted = mounted; G.horse.speed = 0;
-        G.camYaw = yaw; G.camSmoothTarget = G.PlayerHead();
+        G.camYaw = yaw; G.camSmoothTarget = G.PlayerHead(); G.camSmoothYPrev = G.camSmoothTarget.y; G.camPullD = 0;
     };
     // fixed fair weather so tours are comparable run to run
     G.env.cloudCover = G.env.cloudTarget = 0.3f; G.env.rain = G.env.rainTarget = 0;
@@ -171,6 +171,19 @@ static void Tour(float t, float prevT) {
     if (at(99)) { G.EndWanted(true); G.npcs.erase(std::remove_if(G.npcs.begin(), G.npcs.end(), [](const Npc& n) { return n.role == ROLE_LAWMAN; }), G.npcs.end()); }
     if (at(100)) inside(INT_SHERIFF, -1.4f, -2.45f, 0.0f, 15.0f, -0.12f);
     if (at(102)) shot("pay the bounty");
+    // every house and building can be walked into
+    if (at(104)) inside(INT_CABIN, 0.7f, -1.8f, -0.45f, 14.0f, -0.1f);
+    if (at(106.5f)) shot("log cabin");
+    if (at(107)) inside(INT_HOUSE, 1.0f, -2.3f, -0.35f, 13.0f, -0.1f);
+    if (at(109.5f)) shot("frame house");
+    if (at(110)) inside(INT_BARN, 0.3f, -3.2f, 0.1f, 10.5f, -0.04f);
+    if (at(112.5f)) shot("barn");
+    if (at(113)) inside(INT_CHURCH, 0.0f, -4.0f, 0.0f, 16.0f, 0.0f);
+    if (at(115.5f)) shot("church");
+    if (at(116)) inside(INT_CHURCH, 2.5f, -21.0f, -0.12f, 17.0f, 0.05f);
+    if (at(118.5f)) shot("church doors");
+    if (at(119)) inside(INT_CABIN, -0.6f, -1.6f, 0.5f, 21.5f, -0.1f);
+    if (at(121.5f)) shot("cabin at night");
 }
 
 // Model viewer for testing (--models): poses people and animals in the main street
@@ -429,7 +442,7 @@ static bool RunFrame() {
         }
         if (jumpAt > 5 && prev < 5 && autoT >= 5) { autoT = jumpAt - 1.0f; prev = autoT - 0.01f; }
         Tour(autoT, prev);
-        if (autoT > 103) return false;
+        if (autoT > 122) return false;
     }
     if (models) {
         float prev = autoT;

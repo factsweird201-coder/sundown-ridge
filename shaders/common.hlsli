@@ -28,7 +28,8 @@ cbuffer Frame : register(b0)
     float4 lightInfo;       // x count
     float4 indoorA;         // walk-in building: centre xz, cos/sin yaw
     float4 indoorB;         // half extents xz (inner walls), floor y, ceiling y (x <= 0: none)
-    float4 indoorC;         // x: front window offset from the centre line
+    float4 indoorC;         // doorway half width, doorway top (above the base), side windows per wall, their spacing
+    float4 indoorD;         // side window half width, sill and head heights (above the base), indoor ambient
 };
 
 // 0 outdoors .. 1 inside the walk-in building the camera/player is in (switching within the wall's thickness)
@@ -60,16 +61,19 @@ float IndoorSun(float3 P, float shadow)
     {
         float t = (-indoorB.y - l.y) / Ll.y;
         float x = l.x + Ll.x * t, yy = y + L.y * t;
-        float door = step(abs(x), 0.68) * step(0.3, yy) * step(yy, 2.55);
+        float door = step(abs(x), indoorC.x - 0.02) * step(0.3, yy) * step(yy, indoorC.y - 0.05);
         open = max(open, door * shadow);
     }
-    if (abs(Ll.x) > 1e-3)                                // through a side wall: two windows each side
+    if (abs(Ll.x) > 1e-3 && indoorC.z > 0.5)             // through a side wall: its row of windows
     {
         float wx = Ll.x > 0 ? indoorB.x : -indoorB.x;
         float t = (wx - l.x) / Ll.x;
         float z = l.y + Ll.y * t, yy = y + L.y * t;
-        float q = (indoorB.y + 0.14) * 0.5;
-        float win = (step(abs(z - q), 0.48) + step(abs(z + q), 0.48)) * step(1.28, yy) * step(yy, 2.57);
+        float n = indoorC.z, z0 = -(n - 1) * 0.5 * indoorC.w;
+        float win = 0;
+        [unroll] for (int k = 0; k < 3; k++)
+            win += step(k + 0.5, n) * step(abs(z - (z0 + k * indoorC.w)), indoorD.x - 0.02);
+        win *= step(indoorD.y + 0.03, yy) * step(yy, indoorD.z - 0.03);
         open = max(open, saturate(win) * 0.9);
     }
     return lerp(shadow, open, ind);
@@ -458,7 +462,7 @@ float3 ShadePBR(Surf s, float3 P, float shadow)
     // indoors the sky is only seen through the door and windows: the roof's shadow handles the sun,
     // the hemisphere light and sky reflections drop to a dim bounce
     float ind = Indoor(P);
-    amb *= lerp(1.0, 0.16 + 0.1 * (1 - sunColor.w), ind);
+    amb *= lerp(1.0, indoorD.w + 0.1 * (1 - sunColor.w), ind);   // indoorD.w: how much sky the doors and windows let in
     specAmb *= lerp(1.0, 0.12, ind);
     moon *= 1 - ind;
     float3 c = direct + amb + specAmb + moon;

@@ -210,10 +210,12 @@ float4 TaaPS(FSOut i) : SV_Target
             float expect = pcC.w * vzc;
             float hz = tC.Load(int3(min(max(int2(puvC * osize), 0), ohi), 0)).a;
             if (IsBad(hz)) hz = -1;
-            float rel = abs(hz - expect) / max(expect, 0.3);
-            float ok = saturate(1.0 - (rel - 0.03) * 10.0);
-            // variance clipping toward the neighbourhood mean
-            float3 e = sd * 1.0 + 1e-4;
+            float expectB = pc.w * ViewZ(zBest);
+            float rel = min(abs(hz - expect) / max(expect, 0.3), abs(hz - expectB) / max(expectB, 0.3));
+            float ok = saturate(1.0 - (rel - 0.05) * 8.0);
+            // variance clipping toward the neighbourhood mean (a little looser where the neighbourhood is
+            // busy, e.g. grass, so the history is not thrown away every frame)
+            float3 e = sd * 1.25 + 1e-4;
             float3 v = h - m1;
             float3 a = abs(v / e);
             float ma = max(a.x, max(a.y, a.z));

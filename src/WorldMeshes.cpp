@@ -228,8 +228,8 @@ void Porch(MeshBuilder& mb, float w, float fz, float roofY, Vec3 trim, bool tinR
 const Vec3 kBrass(0.55f, 0.42f, 0.16f), kLampGlass(0.95f, 0.72f, 0.36f);
 constexpr float BM_LAMP = 0.96f;   // glass that glows day and night (interior lamps)
 
-void Furniture(MeshBuilder& mb, const Furn& f, float ceil, Rng& rng) {
-    const Mat4 M = Mat4::RotationY(f.yaw) * T(f.x, kFloorY, f.z);
+void Furniture(MeshBuilder& mb, const Furn& f, float ceil, Rng& rng, float fy = kFloorY) {
+    const Mat4 M = Mat4::RotationY(f.yaw) * T(f.x, fy, f.z);
     auto box = [&](float x0, float y0, float z0, float x1, float y1, float z1, Vec3 c) { mb.BoxMinMax(M, Vec3(x0, y0, z0), Vec3(x1, y1, z1), c); };
     const Vec3 wood = kWoodPlank * 1.05f, dark = kWoodDark * 1.3f;
     const float sx = f.sx, sz = f.sz, h = f.h;
@@ -328,8 +328,8 @@ void Furniture(MeshBuilder& mb, const Furn& f, float ceil, Rng& rng) {
         break;
     }
     case F_STAIRS: {
-        int n = (int)((h - kFloorY) / 0.2f);
-        float run = sz * 2 / n, rise = (h - kFloorY) / n;
+        int n = (int)((h - fy) / 0.2f);
+        float run = sz * 2 / n, rise = (h - fy) / n;
         for (int i = 0; i < n; i++) {
             float z0 = -sz + i * run;
             mb.sway = BM_DECK;
@@ -345,7 +345,7 @@ void Furniture(MeshBuilder& mb, const Furn& f, float ceil, Rng& rng) {
             float z = -sz + (i + 0.5f) * run, y = (i + 1) * rise + 0.85f;
             box(sx - 0.07f, y, z, sx + 0.02f, y + 0.06f, z + run, dark);
         }
-        box(-sx, h - kFloorY - 0.025f, sz - 1.8f, sx, h - kFloorY - 0.005f, sz, Vec3(0.02f, 0.018f, 0.015f));   // stairwell (dark opening)
+        box(-sx, h - fy - 0.025f, sz - 1.8f, sx, h - fy - 0.005f, sz, Vec3(0.02f, 0.018f, 0.015f));   // stairwell (dark opening)
         break;
     }
     case F_DESK: {
@@ -404,7 +404,7 @@ void Furniture(MeshBuilder& mb, const Furn& f, float ceil, Rng& rng) {
         box(-sx, 0.15f, -sz, sx, 0.85f, sz, iron);
         box(-sx - 0.04f, 0.85f, -sz - 0.04f, sx + 0.04f, 0.9f, sz + 0.04f, iron * 1.3f);
         for (int i = 0; i < 4; i++) { float x = (i & 1) ? sx - 0.05f : -sx + 0.05f, z = (i & 2) ? sz - 0.05f : -sz + 0.05f; box(x - 0.03f, 0, z - 0.03f, x + 0.03f, 0.15f, z + 0.03f, iron); }
-        mb.Cylinder(T(0, 0.9f, 0.05f) * M, 0.07f, 0.07f, ceil - kFloorY - 0.9f, 8, iron, false);
+        mb.Cylinder(T(0, 0.9f, 0.05f) * M, 0.07f, 0.07f, ceil - fy - 0.9f, 8, iron, false);
         mb.sway = BM_LAMP;   // embers behind the grate
         box(-0.12f, 0.3f, -sz - 0.005f, 0.12f, 0.42f, -sz, Vec3(0.9f, 0.35f, 0.08f));
         break;
@@ -446,7 +446,7 @@ void Furniture(MeshBuilder& mb, const Furn& f, float ceil, Rng& rng) {
         break;
     }
     case F_LAMP: {
-        float top = ceil - kFloorY;
+        float top = ceil - fy;
         box(-0.012f, top - 0.75f, -0.012f, 0.012f, top, 0.012f, kIron);
         box(-0.16f, top - 0.8f, -0.16f, 0.16f, top - 0.75f, 0.16f, kIron);
         mb.sway = BM_LAMP;
@@ -474,9 +474,173 @@ void Furniture(MeshBuilder& mb, const Furn& f, float ceil, Rng& rng) {
             }
         break;
     }
+    case F_BED: {   // iron-framed bed, quilt, pillow at the +z (head) end
+        const Vec3 iron = Vec3(0.12f, 0.11f, 0.1f);
+        for (int i = 0; i < 4; i++) { float x = (i & 1) ? sx - 0.03f : -sx + 0.03f, z = (i & 2) ? sz - 0.03f : -sz + 0.03f; box(x - 0.025f, 0, z - 0.025f, x + 0.025f, (i & 2) ? h : 0.7f, z + 0.025f, iron); }
+        box(-sx, h - 0.06f, sz - 0.05f, sx, h - 0.02f, sz - 0.01f, iron);
+        for (float x = -sx + 0.15f; x < sx - 0.1f; x += 0.16f) box(x - 0.01f, 0.45f, sz - 0.04f, x + 0.01f, h - 0.04f, sz - 0.02f, iron);
+        box(-sx, 0.62f, -sz - 0.04f, sx, 0.66f, -sz, iron);
+        box(-sx + 0.02f, 0.3f, -sz + 0.02f, sx - 0.02f, 0.36f, sz - 0.02f, kWoodDark);
+        mb.sway = BM_SIGN;
+        box(-sx + 0.03f, 0.36f, -sz + 0.03f, sx - 0.03f, 0.52f, sz - 0.05f, Vec3(0.78f, 0.74f, 0.66f));            // mattress
+        box(-sx + 0.01f, 0.5f, -sz + 0.02f, sx - 0.01f, 0.58f, sz - 0.45f, Vec3(0.42f, 0.16f, 0.12f));             // quilt
+        box(-sx + 0.05f, 0.42f, -sz + 0.0f, sx - 0.05f, 0.5f, -sz + 0.03f, Vec3(0.4f, 0.15f, 0.11f));             // quilt hem
+        box(-sx + 0.12f, 0.52f, sz - 0.42f, sx - 0.12f, 0.64f, sz - 0.1f, Vec3(0.86f, 0.84f, 0.8f));              // pillow
+        break;
+    }
+    case F_DRESSER: {
+        box(-sx, 0.08f, -sz, sx, h - 0.04f, sz, wood);
+        box(-sx - 0.03f, h - 0.04f, -sz - 0.03f, sx + 0.03f, h, sz, wood * 1.1f);
+        for (int r = 0; r < 3; r++) {
+            float y = 0.14f + r * (h - 0.25f) / 3;
+            box(-sx + 0.05f, y, -sz - 0.02f, sx - 0.05f, y + (h - 0.25f) / 3 - 0.05f, -sz, dark);
+            box(-0.06f, y + 0.12f, -sz - 0.05f, 0.06f, y + 0.15f, -sz - 0.02f, kBrass);
+        }
+        mb.sway = BM_GLASS;   // looking glass on top
+        box(-sx * 0.6f, h + 0.05f, sz - 0.04f, sx * 0.6f, h + 0.75f, sz - 0.02f, Vec3(0.035f, 0.035f, 0.04f));
+        mb.sway = BM_TRIM;
+        box(-sx * 0.65f, h, sz - 0.05f, sx * 0.65f, h + 0.05f, sz, dark);
+        box(-sx * 0.65f, h + 0.75f, sz - 0.05f, sx * 0.65f, h + 0.8f, sz, dark);
+        break;
+    }
+    case F_PEW: {   // seat with the back on -z: the congregation faces +z
+        box(-sx, 0.42f, -sz + 0.02f, sx, 0.47f, sz, wood);
+        box(-sx, 0.47f, -sz, sx, h, -sz + 0.05f, wood * 0.95f);
+        box(-sx, h - 0.05f, -sz - 0.03f, sx, h, -sz + 0.07f, dark);
+        for (int i = -1; i <= 1; i += 2) box(i * sx - 0.04f, 0, -sz, i * sx + 0.04f, 0.75f, sz, dark);
+        box(-sx, 0.08f, sz - 0.06f, sx, 0.14f, sz, dark);   // kneeler rail
+        break;
+    }
+    case F_ALTAR: {
+        box(-sx, 0, -sz, sx, h - 0.05f, sz, dark);
+        box(-sx - 0.05f, h - 0.05f, -sz - 0.05f, sx + 0.05f, h, sz + 0.05f, wood);
+        mb.sway = BM_SIGN;
+        box(-sx - 0.02f, h, -sz - 0.06f, sx + 0.02f, h + 0.01f, sz - 0.1f, Vec3(0.86f, 0.84f, 0.78f));   // altar cloth
+        box(-sx * 0.3f, h - 0.5f, -sz - 0.065f, sx * 0.3f, h + 0.01f, -sz - 0.055f, Vec3(0.5f, 0.12f, 0.1f));
+        mb.sway = BM_TRIM;
+        for (int i = -1; i <= 1; i += 2) {   // candlesticks
+            mb.Cylinder(T(i * sx * 0.7f, h, 0.1f) * M, 0.05f, 0.03f, 0.3f, 8, kBrass, true);
+            mb.sway = BM_LAMP;
+            mb.Cylinder(T(i * sx * 0.7f, h + 0.3f, 0.1f) * M, 0.015f, 0.015f, 0.1f, 6, Vec3(1.0f, 0.75f, 0.35f), true);
+            mb.sway = BM_TRIM;
+        }
+        break;
+    }
+    case F_PULPIT: {
+        box(-sx, 0, -sz, sx, h - 0.1f, sz, dark);
+        box(-sx - 0.05f, h - 0.15f, -sz - 0.08f, sx + 0.05f, h - 0.1f, sz, wood);
+        box(-sx - 0.05f, h - 0.1f, -sz, sx + 0.05f, h, -sz + 0.25f, wood);   // slanted book rest (stepped)
+        mb.sway = BM_SIGN;
+        box(-0.15f, h, -sz + 0.02f, 0.15f, h + 0.04f, -sz + 0.22f, Vec3(0.14f, 0.07f, 0.05f));   // the book
+        break;
+    }
+    case F_CROSS: {
+        float y0 = h - 2.0f;
+        box(-0.07f, y0, -0.06f, 0.07f, h, 0.0f, dark);
+        box(-0.55f, h - 0.62f, -0.06f, 0.55f, h - 0.48f, 0.0f, dark);
+        break;
+    }
+    case F_STALL: {   // a horse stall: plank partitions either side, a low gate across the front (-z)
+        const Vec3 pl = kWoodPlank * 0.85f;
+        for (int i = -1; i <= 1; i += 2) {
+            box(i * sx - 0.04f, 0, -sz, i * sx + 0.04f, h, sz, pl);
+            box(i * sx - 0.06f, 0, -sz - 0.06f, i * sx + 0.06f, h + 0.5f, -sz + 0.06f, dark);   // post
+        }
+        box(-sx, 0.95f, -sz - 0.03f, sx, 1.05f, -sz + 0.03f, dark);
+        box(-sx, 0.45f, -sz - 0.03f, sx, 0.55f, -sz + 0.03f, dark);
+        mb.sway = BM_SIGN;   // straw bedding, a feed trough at the back
+        box(-sx + 0.05f, 0, -sz + 0.05f, sx - 0.05f, 0.04f, sz - 0.05f, Vec3(0.62f, 0.52f, 0.28f));
+        mb.sway = BM_TRIM;
+        box(-sx + 0.2f, 0.5f, sz - 0.45f, sx - 0.2f, 0.85f, sz - 0.05f, dark);
+        break;
+    }
+    case F_HAY: {   // stacked bales
+        mb.sway = BM_SIGN;
+        int layers = std::max(1, (int)(h / 0.42f));
+        for (int ly = 0; ly < layers; ly++)
+            for (float x = -sx + (ly & 1) * 0.3f; x < sx - 0.4f; x += 0.95f) {
+                Vec3 c = Vec3(0.72f, 0.6f, 0.3f) * rng.Range(0.85f, 1.08f);
+                box(x, ly * 0.42f, -sz, std::min(x + 0.9f, sx), ly * 0.42f + 0.4f, sz, c);
+            }
+        break;
+    }
+    case F_LOFTLADDER: {
+        float top = ceil - fy;
+        for (int i = -1; i <= 1; i += 2) box(i * 0.25f - 0.03f, 0, -0.04f, i * 0.25f + 0.03f, top, 0.04f, dark);
+        for (float y = 0.3f; y < top - 0.1f; y += 0.32f) box(-0.25f, y, -0.02f, 0.25f, y + 0.04f, 0.02f, wood);
+        mb.sway = BM_BOARDS;   // the loft hatch above it
+        box(-0.5f, top - 0.02f, -0.6f, 0.5f, top + 0.02f, 0.3f, Vec3(0.02f, 0.018f, 0.015f));
+        break;
+    }
     }
     mb.sway = 0;
 }
+
+// An opening through a wall: jambs, head and threshold from the outside face (z0) to the inside face (z1),
+// with the door leaf swung back into the room against the wall.
+void OpenDoorway(MeshBuilder& mb, float z0, float z1, float dh, float y0, float top, float floorY, Vec3 trim, Vec3 leaf, bool leafIn = true) {
+    Mat4 I = Mat4::Identity();
+    mb.sway = BM_TRIM;
+    for (int sx = -1; sx <= 1; sx += 2) {
+        mb.BoxMinMax(I, Vec3(sx * dh - (sx > 0 ? 0 : 0.12f), y0, z0 - 0.05f), Vec3(sx * dh + (sx > 0 ? 0.12f : 0), top + 0.12f, z0 + 0.01f), trim);
+        mb.BoxMinMax(I, Vec3(sx * dh - 0.02f, y0, z0), Vec3(sx * dh + 0.02f, top, z1), trim * 0.9f);
+    }
+    mb.BoxMinMax(I, Vec3(-dh - 0.16f, top, z0 - 0.06f), Vec3(dh + 0.16f, top + 0.2f, z0 + 0.01f), trim);
+    mb.BoxMinMax(I, Vec3(-dh, top - 0.02f, z0), Vec3(dh, top, z1), trim * 0.9f);
+    mb.sway = BM_DECK;
+    mb.BoxMinMax(I, Vec3(-dh, floorY - 0.06f, z0 - 0.02f), Vec3(dh, floorY, z1 + 0.01f), kWeathered * 0.9f);
+    if (!leafIn) { mb.sway = 0; return; }
+    mb.sway = BM_TRIM;
+    Mat4 H = Mat4::RotationY(-2.8f) * T(-dh, 0, z1);
+    mb.BoxMinMax(H, Vec3(0.0f, floorY + 0.02f, 0.0f), Vec3(dh * 2 - 0.04f, top - 0.04f, 0.05f), leaf);
+    for (int r = 0; r < 3; r++) mb.BoxMinMax(H, Vec3(0.1f, floorY + 0.15f + r * (top - floorY - 0.3f) / 3, -0.01f), Vec3(dh * 2 - 0.14f, floorY + 0.1f + (r + 1) * (top - floorY - 0.3f) / 3, 0.06f), leaf * 0.85f);
+    mb.BoxMinMax(H, Vec3(dh * 2 - 0.18f, 1.0f + floorY, -0.05f), Vec3(dh * 2 - 0.12f, 1.06f + floorY, 0.0f), kBrass);
+    mb.sway = 0;
+}
+
+// Four walls of thickness t inside the footprint, with a doorway through the front (-z) wall.
+void HollowWalls(MeshBuilder& mb, float w, float d, float y0, float y1, float t, float dh, float top, Vec3 col, float sway) {
+    Mat4 I = Mat4::Identity();
+    mb.sway = sway;
+    mb.BoxMinMax(I, Vec3(-w / 2, y0, d / 2 - t), Vec3(w / 2, y1, d / 2), col);
+    mb.BoxMinMax(I, Vec3(-w / 2, y0, -d / 2), Vec3(-w / 2 + t, y1, d / 2 - t), col);
+    mb.BoxMinMax(I, Vec3(w / 2 - t, y0, -d / 2), Vec3(w / 2, y1, d / 2 - t), col);
+    mb.BoxMinMax(I, Vec3(-w / 2 + t, y0, -d / 2), Vec3(-dh, y1, -d / 2 + t), col);
+    mb.BoxMinMax(I, Vec3(dh, y0, -d / 2), Vec3(w / 2 - t, y1, -d / 2 + t), col);
+    if (top < y1) mb.BoxMinMax(I, Vec3(-dh, top, -d / 2), Vec3(dh, y1, -d / 2 + t), col);
+    mb.sway = 0;
+}
+
+// Floor, ceiling with beams, the furniture and the windows' inner panes for any walk-in building.
+void InteriorFill(MeshBuilder& mb, int type, float w, float d, float h, Vec3 floorCol, Vec3 ceilCol, bool beams,
+                  const std::vector<Vec4>& panes /* x: wall (0 front, 1 left, 2 right), y: centre, z: sill, w: (width, height) packed as width + height*16 */) {
+    Mat4 I = Mat4::Identity();
+    const InteriorShape S = GetInteriorShape(type, w, d, h);
+    const InteriorLayout L = GetInteriorLayout(type, w, d, h);
+    const float t = S.wallT, fy = S.floor;
+    mb.sway = BM_DECK;
+    mb.BoxMinMax(I, Vec3(-w / 2 + t, fy - 0.08f, -d / 2 + t), Vec3(w / 2 - t, fy, d / 2 - t), floorCol);
+    mb.sway = BM_BOARDS;
+    mb.BoxMinMax(I, Vec3(-w / 2 + t, L.ceil, -d / 2 + t), Vec3(w / 2 - t, L.ceil + 0.08f, d / 2 - t), ceilCol);
+    if (beams) {
+        mb.sway = BM_TRIM;
+        for (float z = -d / 2 + 1.4f; z < d / 2 - 0.8f; z += 2.2f)
+            mb.BoxMinMax(I, Vec3(-w / 2 + t, L.ceil - 0.18f, z - 0.08f), Vec3(w / 2 - t, L.ceil, z + 0.08f), kWoodDark * 1.2f);
+    }
+    gUnlitGlass = 0.975f;
+    for (const Vec4& p : panes) {
+        float pw = fmodf(p.w, 16.0f), ph = floorf(p.w / 16.0f) / 16.0f;
+        if (p.x < 0.5f) Window(mb, Mat4::RotationY(PI), -p.y, p.z, d / 2 - t, pw, ph, false, kTrimDark * 1.6f);
+        else if (p.x < 1.5f) Window(mb, Mat4::RotationY(-PI / 2), p.y, p.z, w / 2 - t, pw, ph, false, kTrimDark * 1.6f);
+        else Window(mb, Mat4::RotationY(PI / 2), -p.y, p.z, w / 2 - t, pw, ph, false, kTrimDark * 1.6f);
+    }
+    gUnlitGlass = BM_GLASS;
+    Rng rng((u32)(type * 911 + (int)(w * 17) + (int)(d * 5)));
+    for (const Furn& f : L.furn) Furniture(mb, f, L.ceil, rng, fy);
+    mb.sway = 0;
+}
+// pane packing helper: width (< 16) and height
+inline float PaneWH(float pw, float ph) { return pw + floorf(ph * 16.0f) * 16.0f; }
 
 // Hollow shell, doorway, floor, ceiling and furniture for a walk-in false-front building.
 void InteriorShell(MeshBuilder& mb, int type, float w, float d, float h, float fz, float top, Vec3 wall, Vec3 trim) {
@@ -622,7 +786,7 @@ MeshBuilder FalseFront(float w, float d, float h, float frontH, Vec3 wall, Vec3 
 }
 
 // Round-log cabin with saddle-notched corners, chinking, shingle roof and a small porch.
-MeshBuilder Cabin(float w, float d, Vec3 wall, bool chimney) {
+MeshBuilder Cabin(float w, float d, Vec3 wall, bool chimney, bool walkIn = false) {
     MeshBuilder mb;
     Mat4 I = Mat4::Identity();
     Rng rng((u32)(w * 100 + d * 7));
@@ -631,8 +795,11 @@ MeshBuilder Cabin(float w, float d, Vec3 wall, bool chimney) {
     float eave = base + courses * course;
     mb.sway = BM_STONE;
     mb.BoxMinMax(I, Vec3(-w / 2 - 0.1f, -0.6f, -d / 2 - 0.1f), Vec3(w / 2 + 0.1f, base, d / 2 + 0.1f), kFootStone);
+    const InteriorShape S = GetInteriorShape(INT_CABIN, w, d, 0);
     mb.sway = BM_SIGN;   // chinking between the logs
-    mb.BoxMinMax(I, Vec3(-w / 2 + 0.04f, base, -d / 2 + 0.04f), Vec3(w / 2 - 0.04f, eave, d / 2 - 0.04f), Vec3(0.62f, 0.57f, 0.48f));
+    if (walkIn) HollowWalls(mb, w - 0.08f, d - 0.08f, base, eave, 0.04f, S.doorHalf, S.doorTop, Vec3(0.62f, 0.57f, 0.48f), BM_SIGN);
+    else mb.BoxMinMax(I, Vec3(-w / 2 + 0.04f, base, -d / 2 + 0.04f), Vec3(w / 2 - 0.04f, eave, d / 2 - 0.04f), Vec3(0.62f, 0.57f, 0.48f));
+    mb.sway = BM_TRIM;
     mb.sway = BM_TRIM;
     auto log = [&](Vec3 a, Vec3 b, float r, Vec3 col) {
         Vec3 mid = (a + b) * 0.5f + Vec3(0, rng.Range(-0.01f, 0.01f), 0);
@@ -649,7 +816,11 @@ MeshBuilder Cabin(float w, float d, Vec3 wall, bool chimney) {
         float y = base + i * course + rad;
         for (int sz = -1; sz <= 1; sz += 2) {
             Vec3 c = wall * rng.Range(0.82f, 1.15f);
-            log(Vec3(-w / 2 - 0.32f, y, sz * d / 2), Vec3(w / 2 + 0.32f, y, sz * d / 2), rad, c);
+            if (walkIn && sz < 0 && y - rad < S.doorTop) {   // the front logs stop at the doorway
+                log(Vec3(-w / 2 - 0.32f, y, sz * d / 2), Vec3(-S.doorHalf - 0.03f, y, sz * d / 2), rad, c);
+                log(Vec3(S.doorHalf + 0.03f, y, sz * d / 2), Vec3(w / 2 + 0.32f, y, sz * d / 2), rad, c * rng.Range(0.92f, 1.08f));
+            } else
+                log(Vec3(-w / 2 - 0.32f, y, sz * d / 2), Vec3(w / 2 + 0.32f, y, sz * d / 2), rad, c);
         }
         for (int sx = -1; sx <= 1; sx += 2) {
             Vec3 c = wall * rng.Range(0.82f, 1.15f);
@@ -658,7 +829,12 @@ MeshBuilder Cabin(float w, float d, Vec3 wall, bool chimney) {
     }
     GableRoof(mb, I, w, d, eave + 0.1f, 1.9f, 0.55f, BM_SHINGLE, kShingle, BM_BOARDS, kWeathered, kWeathered * 0.9f);
     float fz = -d / 2 - rad;
-    Door(mb, I, 0, base, fz, 1.0f, 2.05f, kWeathered * 0.8f, kWeathered * 0.75f);
+    if (walkIn) {
+        OpenDoorway(mb, fz, -d / 2 + S.wallT, S.doorHalf, base, S.doorTop, S.floor, kWeathered * 0.8f, kWeathered * 0.75f);
+        InteriorFill(mb, INT_CABIN, w, d, eave, kWoodPlank * 0.7f, kWeathered * 0.85f, true,
+                     {Vec4(0, -w * 0.3f, 1.1f, PaneWH(0.8f, 0.95f)), Vec4(0, w * 0.3f, 1.1f, PaneWH(0.8f, 0.95f))});
+    } else
+        Door(mb, I, 0, base, fz, 1.0f, 2.05f, kWeathered * 0.8f, kWeathered * 0.75f);
     Window(mb, I, -w * 0.3f, 1.1f, fz, 0.8f, 0.95f, true, kWeathered * 0.8f);
     Window(mb, I, w * 0.3f, 1.1f, fz, 0.8f, 0.95f, true, kWeathered * 0.8f);
     if (chimney) {
@@ -683,21 +859,45 @@ MeshBuilder Cabin(float w, float d, Vec3 wall, bool chimney) {
 }
 
 // Painted clapboard frame house with a front porch.
-MeshBuilder FrameHouse(float w, float d, Vec3 wall, Vec3 trim) {
+MeshBuilder FrameHouse(float w, float d, Vec3 wall, Vec3 trim, bool walkIn = false) {
     MeshBuilder mb;
     Mat4 I = Mat4::Identity();
     const float h = 3.2f;
     mb.sway = BM_STONE;
     mb.BoxMinMax(I, Vec3(-w / 2 - 0.06f, -0.6f, -d / 2 - 0.06f), Vec3(w / 2 + 0.06f, 0.45f, d / 2 + 0.06f), kFootStone);
+    const InteriorShape S = GetInteriorShape(INT_HOUSE, w, d, h);
     mb.sway = BM_CLAPBOARD;
-    mb.BoxMinMax(I, Vec3(-w / 2, 0.45f, -d / 2), Vec3(w / 2, h, d / 2), wall);
+    if (walkIn) HollowWalls(mb, w, d, 0.45f, h, S.wallT, S.doorHalf, S.doorTop, wall, BM_CLAPBOARD);
+    else mb.BoxMinMax(I, Vec3(-w / 2, 0.45f, -d / 2), Vec3(w / 2, h, d / 2), wall);
     mb.sway = BM_TRIM;
     for (int sx = -1; sx <= 1; sx += 2)
         for (int sz = -1; sz <= 1; sz += 2)
             mb.BoxMinMax(I, Vec3(sx * w / 2 - 0.08f, 0.45f, sz * d / 2 - 0.08f), Vec3(sx * w / 2 + 0.08f, h, sz * d / 2 + 0.08f), trim);
     GableRoof(mb, I, w, d, h, 2.0f, 0.45f, BM_SHINGLE, kShingle, BM_CLAPBOARD, wall, trim);
     float fz = -d / 2;
-    Door(mb, I, 0, 0.45f, fz, 1.0f, 2.2f, kTrimDark * 1.6f, trim, true);
+    if (walkIn) {
+        OpenDoorway(mb, fz, -d / 2 + S.wallT, S.doorHalf, 0.45f, S.doorTop, S.floor, trim, kTrimDark * 1.6f);
+        // papered walls and a wainscot inside
+        mb.sway = BM_SIGN;
+        const float t = S.wallT, ix = w / 2 - t, iz = d / 2 - t;
+        Vec3 paper(0.52f, 0.47f, 0.36f), wain = kWoodPlank * 0.65f;
+        auto lining = [&](Vec3 a, Vec3 b, Vec3 col) { mb.BoxMinMax(I, a, b, col); };
+        lining(Vec3(-ix, 1.15f, iz - 0.01f), Vec3(ix, S.ceil, iz), paper);
+        lining(Vec3(-ix, 1.15f, -iz), Vec3(-ix + 0.01f, S.ceil, iz), paper);
+        lining(Vec3(ix - 0.01f, 1.15f, -iz), Vec3(ix, S.ceil, iz), paper);
+        lining(Vec3(-ix, 1.15f, -iz), Vec3(-S.doorHalf, S.ceil, -iz + 0.01f), paper);
+        lining(Vec3(S.doorHalf, 1.15f, -iz), Vec3(ix, S.ceil, -iz + 0.01f), paper);
+        mb.sway = BM_BOARDS;
+        lining(Vec3(-ix, S.floor, iz - 0.03f), Vec3(ix, 1.15f, iz), wain);
+        lining(Vec3(-ix, S.floor, -iz), Vec3(-ix + 0.03f, 1.15f, iz), wain);
+        lining(Vec3(ix - 0.03f, S.floor, -iz), Vec3(ix, 1.15f, iz), wain);
+        lining(Vec3(-ix, S.floor, -iz), Vec3(-S.doorHalf, 1.15f, -iz + 0.03f), wain);
+        lining(Vec3(S.doorHalf, S.floor, -iz), Vec3(ix, 1.15f, -iz + 0.03f), wain);
+        InteriorFill(mb, INT_HOUSE, w, d, h, kWoodPlank * 0.85f, wall * 0.95f, false,
+                     {Vec4(0, -w * 0.3f, 1.2f, PaneWH(0.9f, 1.4f)), Vec4(0, w * 0.3f, 1.2f, PaneWH(0.9f, 1.4f)),
+                      Vec4(1, 0, 1.2f, PaneWH(0.9f, 1.4f)), Vec4(2, 0, 1.2f, PaneWH(0.9f, 1.4f))});
+    } else
+        Door(mb, I, 0, 0.45f, fz, 1.0f, 2.2f, kTrimDark * 1.6f, trim, true);
     Window(mb, I, -w * 0.3f, 1.2f, fz, 0.9f, 1.4f, true, trim);
     Window(mb, I, w * 0.3f, 1.2f, fz, 0.9f, 1.4f, true, trim);
     Window(mb, Mat4::RotationY(-PI / 2), 0, 1.2f, -w / 2, 0.9f, 1.4f, true, trim);
@@ -956,25 +1156,29 @@ void World::BuildMeshes(Renderer& r) {
     mb = FalseFront(8, 10, 4.2f, 1.8f, Vec3(0.38f, 0.36f, 0.33f), Vec3(0.10f, 0.11f, 0.22f), false, false, "SHERIFF", kTrimWhite, true, INT_SHERIFF); m.sheriff = r.AddMesh(mb, "sheriff");
     mb = FalseFront(11, 14, 7.8f, 2.0f, Vec3(0.60f, 0.56f, 0.48f), Vec3(0.26f, 0.17f, 0.09f), true, true, "HOTEL", kTrimDark * 2.0f, false, INT_HOTEL); m.hotel = r.AddMesh(mb, "hotel");
     mb = FalseFront(9, 11, 5.0f, 2.2f, Vec3(0.44f, 0.18f, 0.12f), Vec3(0.16f, 0.14f, 0.10f), false, false, "BANK", kTrimWhite, true, INT_BANK); m.bank = r.AddMesh(mb, "bank");
-    mb = Cabin(7, 6, Vec3(0.40f, 0.29f, 0.19f), true); m.house[0] = r.AddMesh(mb, "house");
-    mb = FrameHouse(9, 7, Vec3(0.55f, 0.52f, 0.45f), kTrimDark * 2.2f); m.house[1] = r.AddMesh(mb, "house2");
-    mb = Cabin(6, 5, Vec3(0.36f, 0.26f, 0.17f), true); m.cabin = r.AddMesh(mb, "cabin");
+    mb = Cabin(7, 6, Vec3(0.40f, 0.29f, 0.19f), true, true); m.house[0] = r.AddMesh(mb, "house");
+    mb = FrameHouse(9, 7, Vec3(0.55f, 0.52f, 0.45f), kTrimDark * 2.2f, true); m.house[1] = r.AddMesh(mb, "house2");
+    mb = Cabin(6, 5, Vec3(0.36f, 0.26f, 0.17f), true, true); m.cabin = r.AddMesh(mb, "cabin");
     {   // red barn: painted vertical boards, big doors with white cross bracing, hay loft
         mb.Clear();
         Mat4 I = Mat4::Identity();
         Vec3 red(0.40f, 0.09f, 0.06f);
         mb.sway = BM_STONE;
         mb.BoxMinMax(I, Vec3(-6.05f, -0.6f, -8.05f), Vec3(6.05f, 0.4f, 8.05f), kFootStone);
-        mb.sway = BM_BOARDS;
-        mb.BoxMinMax(I, Vec3(-6, 0.4f, -8), Vec3(6, 5, 8), red);
+        const InteriorShape S = GetInteriorShape(INT_BARN, 12, 16, 9);
+        HollowWalls(mb, 12, 16, 0.4f, 5, S.wallT, S.doorHalf, S.doorTop, red, BM_BOARDS);
         GableRoof(mb, Mat4::RotationY(PI / 2), 16, 12, 5, 4.5f, 0.6f, BM_TIN, kTin * 0.9f, BM_BOARDS, red, kTrimWhite);
         mb.sway = BM_TRIM;
         Vec3 wt = kTrimWhite;
         float fz = -8.0f;
-        mb.BoxMinMax(I, Vec3(-2.3f, 0.4f, fz - 0.06f), Vec3(2.3f, 4.2f, fz - 0.005f), red * 0.9f);
+        // the two doors are slid open along an iron track
+        mb.BoxMinMax(I, Vec3(-4.6f, 0.45f, fz - 0.16f), Vec3(-2.3f, 4.2f, fz - 0.1f), red * 0.9f);
+        mb.BoxMinMax(I, Vec3(2.3f, 0.45f, fz - 0.16f), Vec3(4.6f, 4.2f, fz - 0.1f), red * 0.9f);
+        mb.BoxMinMax(I, Vec3(-4.9f, 4.25f, fz - 0.14f), Vec3(4.9f, 4.35f, fz - 0.02f), kIron);
         auto beam = [&](Vec3 a, Vec3 b) { Vec3 d = b - a; float l = Length(d); mb.Box(OrientTo((a + b) * 0.5f, d, Vec3(0, 0, -1)), Vec3(0.09f, 0.03f, l * 0.5f), wt); };
+        fz -= 0.1f;
         for (int sx = -1; sx <= 1; sx += 2) {
-            float x0 = sx * 2.3f, xm = 0;
+            float x0 = sx * 4.6f, xm = sx * 2.3f;
             beam(Vec3(x0, 0.45f, fz - 0.09f), Vec3(x0, 4.2f, fz - 0.09f));
             beam(Vec3(x0, 0.5f, fz - 0.09f), Vec3(xm, 0.5f, fz - 0.09f));
             beam(Vec3(x0, 4.15f, fz - 0.09f), Vec3(xm, 4.15f, fz - 0.09f));
@@ -982,7 +1186,13 @@ void World::BuildMeshes(Renderer& r) {
             beam(Vec3(x0, 0.5f, fz - 0.1f), Vec3(xm, 2.3f, fz - 0.1f));
             beam(Vec3(xm, 2.3f, fz - 0.1f), Vec3(x0, 4.15f, fz - 0.1f));
         }
-        beam(Vec3(0, 0.45f, fz - 0.09f), Vec3(0, 4.2f, fz - 0.09f));
+        fz += 0.1f;
+        OpenDoorway(mb, fz, fz + S.wallT, S.doorHalf, 0.4f, S.doorTop, S.floor, wt, red, false);
+        mb.sway = BM_DECK;   // plank ramp up to the threshold
+        mb.Quad(I, Vec3(-2.4f, 0.02f, fz - S.porchDepth), Vec3(2.4f, 0.02f, fz - S.porchDepth), Vec3(2.4f, S.floor - 0.04f, fz), Vec3(-2.4f, S.floor - 0.04f, fz), kWeathered * 0.85f);
+        mb.BoxMinMax(I, Vec3(-2.4f, -0.3f, fz - S.porchDepth), Vec3(2.4f, 0.02f, fz), kWeathered * 0.7f);
+        InteriorFill(mb, INT_BARN, 12, 16, 9, Vec3(0.3f, 0.24f, 0.17f), kWeathered * 0.8f, true, {});
+        mb.sway = BM_TRIM;
         mb.BoxMinMax(I, Vec3(-1.0f, 6.0f, fz - 0.06f), Vec3(1.0f, 7.6f, fz - 0.005f), red * 0.85f);   // loft door
         beam(Vec3(-1.0f, 6.0f, fz - 0.09f), Vec3(1.0f, 7.6f, fz - 0.09f));
         beam(Vec3(1.0f, 6.0f, fz - 0.09f), Vec3(-1.0f, 7.6f, fz - 0.09f));
@@ -996,11 +1206,17 @@ void World::BuildMeshes(Renderer& r) {
         Vec3 white(0.74f, 0.72f, 0.66f);
         mb.sway = BM_STONE;
         mb.BoxMinMax(I, Vec3(-5.06f, -0.6f, -9.06f), Vec3(5.06f, 0.5f, 9.06f), kFootStone);
-        mb.sway = BM_CLAPBOARD;
-        mb.BoxMinMax(I, Vec3(-5, 0.5f, -9), Vec3(5, 6, 9), white);
+        const InteriorShape S = GetInteriorShape(INT_CHURCH, 10, 18, 12);
+        HollowWalls(mb, 10, 18, 0.5f, 6, S.wallT, S.doorHalf, S.doorTop, white, BM_CLAPBOARD);
         GableRoof(mb, Mat4::RotationY(PI / 2), 18, 10, 6, 4.0f, 0.4f, BM_SHINGLE, kShingle * 0.9f, BM_CLAPBOARD, white, white);
-        mb.sway = BM_CLAPBOARD;
-        mb.BoxMinMax(I, Vec3(-1.8f, 0.5f, -11), Vec3(1.8f, 11, -7.4f), white);                           // tower
+        mb.sway = BM_CLAPBOARD;                                                                              // tower, with the passage through it
+        mb.BoxMinMax(I, Vec3(-1.8f, 0.5f, -11), Vec3(-S.doorHalf, 11, -7.4f), white);
+        mb.BoxMinMax(I, Vec3(S.doorHalf, 0.5f, -11), Vec3(1.8f, 11, -7.4f), white);
+        mb.BoxMinMax(I, Vec3(-S.doorHalf, S.doorTop, -11), Vec3(S.doorHalf, 11, -7.4f), white);
+        mb.sway = BM_DECK;
+        mb.BoxMinMax(I, Vec3(-S.doorHalf, S.floor - 0.08f, -11), Vec3(S.doorHalf, S.floor, -7.4f), kWoodPlank * 0.75f);
+        mb.sway = BM_STONE;                                                                                  // the step
+        mb.BoxMinMax(I, Vec3(-S.porchHalf, -0.4f, -11 - S.porchDepth), Vec3(S.porchHalf, S.porchY, -11), kFootStone);
         mb.sway = BM_TRIM;
         mb.BoxMinMax(I, Vec3(-2.0f, 11, -11.2f), Vec3(2.0f, 11.25f, -7.2f), white);
         for (int k = 0; k < 4; k++) {                                                                        // belfry corner posts
@@ -1019,7 +1235,10 @@ void World::BuildMeshes(Renderer& r) {
         mb.sway = BM_TRIM;
         mb.BoxMinMax(I, Vec3(-0.06f, 19.4f, -9.26f), Vec3(0.06f, 21.0f, -9.14f), kIron);
         mb.BoxMinMax(I, Vec3(-0.4f, 20.3f, -9.26f), Vec3(0.4f, 20.42f, -9.14f), kIron);
-        Door(mb, I, 0, 0.5f, -11.0f, 1.6f, 2.8f, kTrimDark * 1.5f, white);
+        OpenDoorway(mb, -11.0f, -7.4f, S.doorHalf, 0.5f, S.doorTop, S.floor, white, kTrimDark * 1.5f);
+        InteriorFill(mb, INT_CHURCH, 10, 18, 12, kWoodPlank * 0.7f, white * 0.92f, true,
+                     {Vec4(1, -5, 2.0f, PaneWH(1.1f, 2.6f)), Vec4(1, 0, 2.0f, PaneWH(1.1f, 2.6f)), Vec4(1, 5, 2.0f, PaneWH(1.1f, 2.6f)),
+                      Vec4(2, -5, 2.0f, PaneWH(1.1f, 2.6f)), Vec4(2, 0, 2.0f, PaneWH(1.1f, 2.6f)), Vec4(2, 5, 2.0f, PaneWH(1.1f, 2.6f))});
         Window(mb, I, 0, 7.0f, -11.0f, 1.0f, 1.8f, true, white);
         for (int i = 0; i < 3; i++) {
             float z = -5 + i * 5;

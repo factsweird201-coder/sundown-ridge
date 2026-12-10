@@ -1,6 +1,7 @@
 // The frontier: procedural terrain (mountains, plains, badlands, lake, river),
 // biomes, roads, vegetation/rock placement, town and points of interest.
 #pragma once
+#include "Interiors.h"
 #include "Common.h"
 
 constexpr float kWorldSize = 6144.0f;    // extent of the height field (m)
@@ -41,7 +42,7 @@ struct Place {
 struct RoadSegment { Vec2 a, b; };
 
 // a walk-in building (layout in Interiors.h); pos = foundation base centre, yaw as its prop
-struct Interior { Vec3 pos; float yaw = 0, w = 0, d = 0, h = 0, fz = 0, ceil = 3.6f; int type = 0, prop = -1; };
+struct Interior { Vec3 pos; float yaw = 0, w = 0, d = 0, h = 0, fz = 0, ceil = 3.6f; int type = 0, prop = -1; InteriorShape s; };
 
 class World {
 public:
@@ -97,6 +98,9 @@ private:
     void PlaceVegetation(Rng& rng);
     void BuildMap();
     void AddProp(Prop p);
+    void AddWalkIn(Prop pr, int type, float w, float d, float h);   // a building you can go into: shell, colliders, Interior
+    void AddOpenShed(const Prop& pr);                               // the livery's open-fronted stable
+    void ClearGround(const Vec3& p, float yaw, float hw, float hd);
     void IndexProps();
     float RawHeight(int x, int z) const { return height[(size_t)Clamp((float)z, 0, kHeightRes - 1) * kHeightRes + (size_t)Clamp((float)x, 0, kHeightRes - 1)]; }
     float RoadDistance(float x, float z) const;
