@@ -345,6 +345,7 @@ static void Tour(float t, float prevT) {
     if (at(191.5f)) shot("opening: caption");
     if (at(192)) cut(1);
     if (at(194)) shot("opening: the coach in the storm");
+    if (at(194.25f)) shot("opening: the coach, a moment later (wheels turn)");
     if (at(194.5f)) cut(2);
     if (at(196)) shot("opening: Eli on the box");
     if (at(196.5f)) cut(3);

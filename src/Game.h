@@ -312,7 +312,7 @@ public:
 
     // ---------------------------------------------------------------- cutscene.cpp
     std::vector<CutShot> cutShots; bool cutActive = false; size_t cutShown = (size_t)-1; float cutShotT = 0;
-    struct Coach { bool active = false; float s = 0, speed = 0, yaw = 0, pitch = 0, roll = 0, off = 0; Vec3 pos; int horse[2] = {-1, -1}; } coach;
+    struct Coach { bool active = false; float s = 0, speed = 0, yaw = 0, pitch = 0, roll = 0, off = 0, wheelTurn = 0; Vec3 pos; int horse[2] = {-1, -1}; } coach;
     bool hidePlayer = false, horseLost = false;
     void PlayCutscene(std::vector<CutShot> shots, int doneEvent);
     void UpdateCutscene(float dt, float realDt);

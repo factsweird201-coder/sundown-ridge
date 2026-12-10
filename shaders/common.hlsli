@@ -127,7 +127,7 @@ float NoiseP(float2 uv) { return tNoise.Sample(sWrap, uv).r; }
 float NoiseGP(float2 uv) { return tNoise.Sample(sWrap, uv).g; }
 // the snow line: high in the south, coming right down in the winter country north of the Sawtooth
 // (kept in step with World::SnowLine)
-float SnowLineAt(float3 P) { return 520.0 - 640.0 * saturate((P.z - 1250.0) / 1000.0); }
+float SnowLineAt(float3 P) { return 520.0 - 640.0 * saturate((P.z - 1250.0) / 1000.0) + worldInfo.x; }
 // snow lying on props in the high country: on upward faces, patchy at its edge, never indoors
 float PropSnow(float3 P, float ny)
 {

@@ -757,7 +757,7 @@ void Renderer::WriteFrameCB(void* dst, const Mat4& vp, const Mat4& ivp, const Ve
     f.groundAmbient = Vec4(env.groundAmbient, env.wind);
     f.fogParams = Vec4(env.fogDensity * (1 + env.rain * 3 + env.snow * 28), 0.0065f, kWaterLevel, 1.0f);
     f.screen = Vec4((float)sceneW, (float)sceneH, 1.0f / sceneW, 1.0f / sceneH);
-    f.worldInfo = Vec4(kWorldSize, 1.0f / kWorldSize, kWaterLevel, kWorldSize / kHeightRes);
+    f.worldInfo = Vec4(g_world.snowLift, 1.0f / kWorldSize, kWaterLevel, kWorldSize / kHeightRes);
     f.moonDir = Vec4(env.moonDir, env.moonIntensity);
     f.windInfo = Vec4(env.windDir.x, env.windDir.y, env.windPhase, env.gust);
     f.misc = Vec4(env.exposure * exposureMul, env.cloudScroll, env.rain, reflectFlag);

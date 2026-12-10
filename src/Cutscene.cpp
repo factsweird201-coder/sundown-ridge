@@ -177,6 +177,7 @@ void Game::PlaceCoach(float s, float off) {
 void Game::UpdateCoach(float dt) {
     if (!coach.active) return;
     coach.s -= coach.speed * dt;   // heading down the high road, toward Elk Pass
+    coach.wheelTurn += coach.speed * dt;
     coach.pos = RoadAt(coach.s, coach.off);
     coach.yaw = RoadYaw(coach.s) + PI;
     Vec3 f = YawToDir(coach.yaw), r = Right(coach.yaw);
@@ -205,7 +206,12 @@ void Game::DrawCoach() {
     if (!coach.active) return;
     DrawOpts o; o.material = MAT_WOOD;
     Mat4 w = Mat4::RotationX(-coach.pitch) * Mat4::RotationZ(coach.roll) * Mat4::RotationY(coach.yaw) * Mat4::Translation(coach.pos);
-    g_renderer.Draw(g_world.m.coach, w, o);
+    g_renderer.Draw(g_world.m.coachBody, w, o);
+    // the wheels roll with the road: angle = distance / radius
+    struct W { float x, z, r; int mesh; } wheels[4] = {{-0.98f, -1.25f, 0.78f, g_world.m.coachWheelBig}, {0.89f, -1.25f, 0.78f, g_world.m.coachWheelBig},
+                                                       {-0.92f, 1.35f, 0.56f, g_world.m.coachWheelSmall}, {0.83f, 1.35f, 0.56f, g_world.m.coachWheelSmall}};
+    for (auto& wh : wheels)
+        g_renderer.Draw(wh.mesh, Mat4::RotationX(coach.wheelTurn / wh.r) * Mat4::Translation(Vec3(wh.x, wh.r, wh.z)) * w, o);
 }
 
 void Game::SetWreckVisible(bool on) {
@@ -491,7 +497,7 @@ void Game::CutOpening() {
                 animals[k].herd = TAG_DEADHORSE; animals[k].state = AS_DEAD; animals[k].pose.death = 1; animals[k].scripted = false;
             }
             Npc* e = Actor(ACT_ELI);
-            if (e) { e->sitting = e->pose.sitting = false; e->pose.pos = eliLie; e->pose.pos.y = g_world.Height(eliLie.x, eliLie.z); e->pose.death = 1; e->pose.deathSide = 1; e->pose.aiming = false; e->pose.weapon = 0; e->pose.yaw = atan2f(upRoad.x, upRoad.z); e->pose.hurt = 0; }
+            if (e) { e->sitting = e->pose.sitting = false; e->pose.pos = eliLie; e->pose.pos.y = g_world.Height(eliLie.x, eliLie.z); e->pose.death = 1; e->pose.deathSide = 1; e->pose.aiming = false; e->pose.weapon = 0; e->pose.yaw = atan2f(upRoad.x, upRoad.z) + PI * 0.5f; e->pose.hurt = 0; }
             for (int id : {ACT_GANG1, ACT_GANG2, ACT_GANG3}) if (Npc* g = Actor(id)) { g->horsePose.pos = vaneStand + toRoad * 9 + perpW * (id - ACT_GANG2) * 3.0f; g->horsePose.pos.y = g_world.Height(g->horsePose.pos.x, g->horsePose.pos.z); g->horsePose.yaw = atan2f(-toRoad.x, -toRoad.z); g->horsePose.speed = 0; g->pose.pos = g->horsePose.pos; g->pose.aiming = false; }
             if (Npc* v = Actor(ACT_VANE)) {   // on foot now, standing over him
                 v->mounted = false; v->hasHorse = true; v->pose.riding = false;
@@ -549,7 +555,7 @@ void Game::CutOpening() {
         c.tick = [=](float t, float dt) {
             (void)t;
             if (Npc* m = Actor(ACT_MOSE)) {
-                ActorWalk(*m, eliLie + upRoad * 1.6f + perpW * 0.7f, 1.35f, dt); lantern(*m);
+                ActorWalk(*m, eliLie - perpW * 1.5f + upRoad * 0.3f, 1.35f, dt); lantern(*m);
                 if (Animal* d = Tagged(animals, TAG_DUCHESS)) {
                     Vec3 to = m->pose.pos + upRoad * 2.6f, dd = to - d->pose.pos; dd.y = 0;
                     float l = Length(dd);
@@ -560,7 +566,7 @@ void Game::CutOpening() {
             }
         };
         c.cam = [=](float t, Vec3& eye, Vec3& at, float& fov) {
-            eye = eliLie + Up(0.55f) + perpW * 1.9f - upRoad * 1.2f;
+            eye = eliLie + Up(0.6f) + perpW * 2.4f + upRoad * 0.3f;
             Npc* m = Actor(ACT_MOSE); at = (m ? m->pose.pos : eliLie) + Up(1.45f - t * 0.02f); fov = 44;
         };
         s.push_back(c);
@@ -568,10 +574,10 @@ void Game::CutOpening() {
     {   // 16: Mose kneels
         CutShot c; c.dur = 6.6f; c.who = "Mose Tanner";
         c.text = "Breathin'. Barely. Come on, son, you ain't dyin' on my mountain. I'd have to dig a hole, and the ground's froze.";
-        c.start = [=]() { if (Npc* m = Actor(ACT_MOSE)) { m->pose.pos = eliLie + upRoad * 1.1f + perpW * 0.6f; m->pose.pos.y = g_world.Height(m->pose.pos.x, m->pose.pos.z); FaceActor(*m, eliLie); m->vel = Vec3(); } };
+        c.start = [=]() { if (Npc* m = Actor(ACT_MOSE)) { m->pose.pos = eliLie - upRoad * 0.45f - perpW * 0.8f; m->pose.pos.y = g_world.Height(m->pose.pos.x, m->pose.pos.z); FaceActor(*m, eliLie); m->vel = Vec3(); } };
         c.tick = [=](float t, float) { if (Npc* m = Actor(ACT_MOSE)) { m->pose.crouch = 1.5f * Saturate(t * 1.2f); m->pose.talk = 0.6f; lantern(*m); } };
         c.cam = [=](float t, Vec3& eye, Vec3& at, float& fov) {
-            eye = eliLie + perpW * 2.3f - upRoad * 1.2f + Up(0.95f) + perpW * (t * 0.03f); at = eliLie + upRoad * 0.6f + Up(0.55f); fov = 40;
+            eye = eliLie + perpW * (2.7f + t * 0.03f) + upRoad * 0.5f + Up(1.0f); at = eliLie - upRoad * 0.35f + Up(0.5f); fov = 40;
         };
         s.push_back(c);
     }

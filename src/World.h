@@ -99,14 +99,15 @@ public:
     float passLength = 1;
     int wreckProp0 = -1, wreckProp1 = -1;    // the wreck's props [first, last)
     float TreeLine(float x, float z) const;  // highest ground trees grow on here
-    float SnowLine(float x, float z) const { (void)x; return 520 - 640 * Saturate((z - 1250) / 1000); }   // as SnowLineAt (common.hlsli)
+    float SnowLine(float x, float z) const { (void)x; return 520 - 640 * Saturate((z - 1250) / 1000) + snowLift; }   // as SnowLineAt (common.hlsli)
+    float snowLift = 0;                      // spring raises the snow line (m); the shaders get it in worldInfo.x
 
     // mesh ids
     struct {
         int pine[3], pineLod, aspen[2], aspenLod, oak, oakLod, deadTree, cactus, shrub, juniper, rock[4], log, grassTuft;
         int saloon, store, sheriff, hotel, house[2], barn, church, waterTower, windmillBase, windmillBlades, stable;
         int bank, boardwalk, hitchPost, barrel, crate, lamp, wagon, fence, tent, campfire, cabin, cairn, flag, signpost, bounty;
-        int bigRock, mesa, trough, well, bench, coach;
+        int bigRock, mesa, trough, well, bench, coach, coachBody, coachWheelBig, coachWheelSmall;
     } m{};
     int windmillPropIndex = -1;
 

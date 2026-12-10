@@ -444,6 +444,7 @@ void Game::StoryEvent(int id) {
 // ------------------------------------------------------------------ per-frame
 void Game::StoryUpdate(float dt, float realDt) {
     if (cardT >= 0) { cardT += realDt; if (cardT > (chapter == kFinalChapter ? 9.0f : 7.0f)) cardT = -1; }
+    g_world.snowLift = chapter >= 8 ? 520.0f : 0.0f;   // spring thaw on the high country
     storyTimer -= realDt;
     if (storyTimer <= 0) { storyTimer = 1.0f; if (chapter >= 1) StoryEnsureNpcs(); }
     UpdateCutscene(dt, realDt);

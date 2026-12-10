@@ -1216,7 +1216,7 @@ void Characters::DrawHuman(Renderer& r, const HumanPose& p, const Outfit& o, flo
             swing = Lerp(swing, -0.35f + kick * 0.3f, p.swim); knee = Lerp(knee, 0.6f + kick * 0.5f, p.swim); splay = Lerp(splay, s * 0.15f, p.swim);
             footA = Lerp(footA, 0.6f, p.swim);
             // dying: buckle, then lie with one leg bent
-            float lieSwing = k ? -0.45f : 0.12f, lieKnee = k ? 0.9f : 0.1f;
+            float lieSwing = k ? -0.22f : 0.08f, lieKnee = k ? 0.45f : 0.08f;
             swing = Lerp(Lerp(swing, -0.55f, dA), lieSwing, dB); knee = Lerp(Lerp(knee, 1.35f, dA), lieKnee, dB);
             footA = Lerp(footA, 0.35f, std::max(dA, dB)); splay += s * 0.12f * dB;
         }
@@ -1352,7 +1352,7 @@ void Characters::DrawHuman(Renderer& r, const HumanPose& p, const Outfit& o, flo
             sx = -0.6f - gallopRide * 0.15f + bounce; el = -0.9f - gallopRide * 0.2f; sz = s * 0.15f;
         } else if (p.handsUp > 0.01f) { sx = -2.75f * p.handsUp; el = -1.25f * p.handsUp; sz = s * 0.4f * p.handsUp; }
         else if (p.wave > 0 && right) { sx = -2.6f * p.wave; el = -0.6f * p.wave + sinf(tGlobal * 12.0f) * 0.3f * p.wave; sz = 0.3f * p.wave; }
-        else if (p.sitting) { sx = -0.5f; el = -0.8f; }
+        else if (p.sitting) { sx = 0.05f; el = -0.85f; sz = s * 0.05f; }   // upper arms hang, forearms angle down onto the thighs
         else {
             // walking: arms swing with the opposite leg, a beat behind, elbows bend as they come forward
             const LegA& opp = leg[k ? 0 : 1];
@@ -1385,9 +1385,13 @@ void Characters::DrawHuman(Renderer& r, const HumanPose& p, const Outfit& o, flo
             sx = Lerp(sx, -2.4f + sinf(st) * 0.6f, p.swim); sz = Lerp(sz, s * (0.5f + cosf(st) * 0.4f), p.swim); el = Lerp(el, -0.5f + sinf(st) * 0.4f, p.swim);
             // flinch
             sx += p.hurt * -0.4f * (right == (p.hurtSide > 0) ? 1.0f : 0.3f);
-            // dying: arms fly up as the knees go, then lie flung out
-            float lieUp = k ? -1.9f : -0.35f;
-            sx = Lerp(Lerp(sx, -0.7f, dA), lieUp, dB); sz = Lerp(sz, s * 0.55f, dB); el = Lerp(Lerp(el, -0.5f, dA), -0.35f, dB);
+        }
+        // dying (whatever the arms were doing: seated, aiming, riding): they fly up as the knees go, then lie at the sides
+        if (p.death > 0) {
+            // on his back "forward" is the sky, so lying arms swing back a touch (onto the ground) with the elbows nearly straight
+            float lieUp = k ? 0.12f : 0.06f;
+            sx = Lerp(Lerp(sx, -0.7f, dA), lieUp, dB); sz = Lerp(sz, s * (k ? 0.5f : 0.3f), dB); el = Lerp(Lerp(el, -0.5f, dA), -0.08f, dB);
+            wristT *= 1 - dB;
         }
         Mat4 sh = Joint(spine, Vec3(s * 0.228f * bulk, 0.535f, 0), sx, 0, sz + s * 0.06f);
         if (rifleHands) {
@@ -1408,7 +1412,7 @@ void Characters::DrawHuman(Renderer& r, const HumanPose& p, const Outfit& o, flo
         Mat4 elbow = Joint(sh, Vec3(0, -0.3f, 0), el);
         draw(H.forearm, elbow, sleeve * 0.97f, sleeveMat);
         Mat4 hand = Joint(elbow, Vec3(0, -0.285f, 0), wristT, (aimArm || rifleHands) ? 0.0f : s * 0.2f);
-        bool holding = (right && gunInHand) || rifleHands || p.riding;
+        bool holding = (right && gunInHand) || rifleHands || p.riding || (p.sitting && !aimArm && p.death <= 0);   // seated: loose fists on the thighs (or the reins)
         fSh[k] = sh; fElbow[k] = elbow; fHand[k] = hand; fHold[k] = holding || (idleStyle == 1 && idleW > 0.5f && !p.talk);
         draw(holding ? H.fist[right] : H.handOpen[right], hand, o.skin, MAT_SKIN);
         if (right && gunInHand) draw(revolver, RX(PI / 2 - rel * 0.9f) * T(Vec3(0, -0.07f, 0.02f)) * hand, Vec3(1), MAT_METAL);

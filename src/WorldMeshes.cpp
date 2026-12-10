@@ -1344,18 +1344,27 @@ void World::BuildMeshes(Renderer& r) {
         mb.Clear();
         Mat4 I = Mat4::Identity();
         const Vec3 lacquer(0.36f, 0.07f, 0.05f), gold(0.62f, 0.47f, 0.18f), leather(0.17f, 0.11f, 0.07f), under(0.22f, 0.16f, 0.10f);
-        auto wheel = [&](float x, float z, float r) {
-            Mat4 base = Mat4::RotationZ(PI / 2) * T(x, r, z);
-            mb.Cylinder(base, r, r, 0.09f, 14, kWoodDark, false);                        // felloe
-            mb.Cylinder(Mat4::RotationZ(PI / 2) * T(x - 0.01f, r, z), r * 0.93f, r * 0.93f, 0.11f, 14, kIron * 1.4f, false);
-            mb.Cylinder(Mat4::RotationZ(PI / 2) * T(x - 0.06f, r, z), 0.11f, 0.11f, 0.2f, 8, under, true);   // hub
+        auto wheelAt = [&](float x, float y, float z, float r) {
+            mb.Cylinder(Mat4::RotationZ(PI / 2) * T(x, y, z), r, r, 0.09f, 14, kWoodDark, false);                        // felloe
+            mb.Cylinder(Mat4::RotationZ(PI / 2) * T(x - 0.01f, y, z), r * 0.93f, r * 0.93f, 0.11f, 14, kIron * 1.4f, false);
+            mb.Cylinder(Mat4::RotationZ(PI / 2) * T(x - 0.06f, y, z), 0.11f, 0.11f, 0.2f, 8, under, true);   // hub
             for (int k = 0; k < 8; k++) {                                                 // spokes
                 float a = k * PI / 8;
-                mb.Box(Mat4::RotationX(a) * T(x + 0.04f, r, z), Vec3(0.025f, r * 0.9f, 0.035f), gold * 0.8f);
+                mb.Box(Mat4::RotationX(a) * T(x + 0.04f, y, z), Vec3(0.025f, r * 0.9f, 0.035f), gold * 0.8f);
             }
         };
-        wheel(-0.98f, -1.25f, 0.78f); wheel(0.98f - 0.09f, -1.25f, 0.78f);
-        wheel(-0.92f, 1.35f, 0.56f); wheel(0.92f - 0.09f, 1.35f, 0.56f);
+        // each wheel alone, its hub at the origin, for the coach on the road (drawn turning)
+        mb.Clear(); wheelAt(0, 0, 0, 0.78f); m.coachWheelBig = r.AddMesh(mb, "coach wheel");
+        mb.Clear(); wheelAt(0, 0, 0, 0.56f); m.coachWheelSmall = r.AddMesh(mb, "coach wheel small");
+        mb.Clear();
+        auto wheel = [&](float x, float z, float rr) { wheelAt(x, rr, z, rr); };
+        for (int pass = 0; pass < 2; pass++) {   // pass 0: whole coach (the wreck); pass 1: body only (wheels drawn turning)
+        const bool withWheels = pass == 0;
+        mb.Clear();
+        if (withWheels) {
+            wheel(-0.98f, -1.25f, 0.78f); wheel(0.98f - 0.09f, -1.25f, 0.78f);
+            wheel(-0.92f, 1.35f, 0.56f); wheel(0.92f - 0.09f, 1.35f, 0.56f);
+        }
         mb.BoxMinMax(I, Vec3(-0.9f, 0.70f, -1.30f), Vec3(0.9f, 0.78f, -1.20f), under);   // axles
         mb.BoxMinMax(I, Vec3(-0.85f, 0.50f, 1.30f), Vec3(0.85f, 0.58f, 1.40f), under);
         mb.BoxMinMax(I, Vec3(-0.08f, 0.62f, -1.6f), Vec3(0.08f, 0.76f, 1.6f), under);     // perch
@@ -1385,7 +1394,9 @@ void World::BuildMeshes(Renderer& r) {
         mb.Box(T(-0.86f, 1.95f, 0.95f), Vec3(0.08f, 0.13f, 0.08f), kWindow);
         mb.Box(T(0.86f, 1.95f, 0.95f), Vec3(0.08f, 0.13f, 0.08f), kWindow);
         mb.sway = 0;
-        m.coach = r.AddMesh(mb, "coach");
+        if (withWheels) m.coach = r.AddMesh(mb, "coach");
+        else m.coachBody = r.AddMesh(mb, "coach body");
+        }
     }
     mb.Clear(); mb.BoxMinMax(Mat4::Identity(), Vec3(-0.08f, 0, -0.08f), Vec3(0.08f, 1.3f, 0.08f), kWoodDark);
     mb.BoxMinMax(Mat4::Identity(), Vec3(-0.06f, 0.5f, 0), Vec3(0.06f, 0.62f, 3.0f), kWoodPlank * 0.8f);
