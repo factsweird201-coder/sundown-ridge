@@ -184,6 +184,133 @@ static void Tour(float t, float prevT) {
     if (at(118.5f)) shot("church doors");
     if (at(119)) inside(INT_CABIN, -0.6f, -1.6f, 0.5f, 21.5f, -0.1f);
     if (at(121.5f)) shot("cabin at night");
+    // the other towns
+    auto street = [&](int t, float tod) {
+        const Town& T = g_world.towns[t];
+        G.env.timeOfDay = tod; G.cardT = -1; G.screen = SCR_NONE;
+        Vec3 A(cosf(T.yaw), 0, -sinf(T.yaw));
+        place(g_world.TownAt(t, -T.halfLen + 14, -2.0f), atan2f(A.x, A.z), false);
+        G.camPitch = 0.02f;
+    };
+    if (at(123) && g_world.towns.size() > 1) street(1, 10.0f);
+    if (at(125.5f)) shot("Elk Pass");
+    if (at(126) && g_world.towns.size() > 2) street(2, 14.0f);
+    if (at(128.5f)) shot("Copper Gulch");
+    if (at(129) && g_world.towns.size() > 3) street(3, 17.0f);
+    if (at(131.5f)) shot("Riverbend");
+    // talking: greet, chat, antagonize
+    static int talkI = -1, robI = -1;
+    auto faceNpc = [&](int i, float dist, float side) {
+        Npc& n = G.npcs[i];
+        n.state = NS_IDLE; n.timer = 60; n.vel = Vec3(); n.target = n.pose.pos; n.home = n.pose.pos; n.waveT = 60; n.chatT = 0; n.sayT = 0;
+        Vec3 f = YawToDir(n.pose.yaw), sd(f.z, 0, -f.x);
+        Vec3 pp = n.pose.pos + f * dist + sd * side;
+        place(pp, atan2f(n.pose.pos.x - pp.x, n.pose.pos.z - pp.z), false);
+        G.camPitch = 0.05f;
+    };
+    if (at(132)) {
+        G.env.timeOfDay = 11.0f;
+        talkI = robI = -1;
+        for (size_t i = 0; i < G.npcs.size(); i++) {
+            Npc& n = G.npcs[i];
+            if (n.role != ROLE_TOWN || n.staff || n.story || n.town != 0 || n.state == NS_DEAD) continue;
+            if (talkI < 0) talkI = (int)i; else if (robI < 0) { robI = (int)i; break; }
+        }
+        if (talkI >= 0) {
+            Npc& n = G.npcs[talkI];
+            n.pose.pos = G.TownPoint(-20, 10.6f); n.pose.yaw = g_world.townYaw + PI;   // facing across the street
+            n.mood = 3; n.armed = true;
+            faceNpc(talkI, 2.3f, 0.6f);
+        }
+    }
+    if (at(132.6f) || at(135.2f)) in.key['G'] = true;
+    if (at(134.4f)) shot("greet");
+    if (at(136.9f)) shot("chat");
+    if (at(137.4f) || at(139.2f)) in.key['X'] = true;
+    if (at(140.6f)) shot("antagonize");
+    // hold-up
+    if (at(141)) {
+        if (talkI >= 0) { Npc& n = G.npcs[talkI]; if (n.role == ROLE_OUTLAW) n.state = NS_DEAD, n.hp = 0; else { n.annoy = 0; n.state = NS_IDLE; } }
+        if (robI >= 0) {
+            Npc& n = G.npcs[robI];
+            n.pose.pos = G.TownPoint(30, -10.6f); n.pose.yaw = g_world.townYaw;
+            faceNpc(robI, 5.0f, 0.0f);
+        }
+        G.combatT = 100;
+    }
+    if (at(141.4f)) in.key['Q'] = true;
+    if (at(143.2f)) shot("hands up");
+    if (at(143.5f)) in.key['Z'] = true;
+    if (at(145)) shot("robbery");
+    if (at(145.5f)) {
+        in.key['Q'] = true;
+        G.lawState = Game::LAW_CLEAN; G.lawPending = 0; G.lawBounty = 0;
+        for (auto& n : G.npcs) { n.witness = false; if (n.state == NS_FLEE) n.state = NS_WANDER; }
+    }
+    // a robbery in progress on the road, a snakebit traveller, bounty hunters
+    static Vec3 road;
+    if (at(146)) {
+        G.env.timeOfDay = 15.0f; G.combatT = 100;
+        Vec3 dir = Normalize(Vec3(g_world.towns.size() > 2 ? g_world.towns[2].center.x - g_world.townCenter.x : 1, 0,
+                                  g_world.towns.size() > 2 ? g_world.towns[2].center.z - g_world.townCenter.z : 0));
+        road = g_world.townCenter + dir * 520; road.y = g_world.Height(road.x, road.z);
+        place(road, atan2f(dir.x, dir.z), false);
+        Vec3 at2 = road + dir * 34; at2.y = g_world.Height(at2.x, at2.z);
+        G.SpawnRobberyEncounter(at2);
+        G.camPitch = 0.0f;
+    }
+    if (at(147.5f)) shot("robbery in progress");
+    if (at(148)) {
+        G.npcs.erase(std::remove_if(G.npcs.begin(), G.npcs.end(), [](const Npc& n) { return n.enc != 0; }), G.npcs.end());
+        Vec3 f = YawToDir(G.pl.yaw), sd(f.z, 0, -f.x);
+        Vec3 at2 = G.pl.pos + f * 2.4f + sd * 0.3f; at2.y = g_world.Height(at2.x, at2.z);
+        G.SpawnSnakebiteEncounter(at2);
+        G.npcs.back().homeYaw = G.pl.yaw + PI;
+        G.camPitch = -0.1f;
+    }
+    if (at(149.8f)) shot("snakebite");
+    if (at(150)) {
+        G.npcs.erase(std::remove_if(G.npcs.begin(), G.npcs.end(), [](const Npc& n) { return n.enc != 0; }), G.npcs.end());
+        G.lawBounty = 55; G.combatT = 100;
+        G.SpawnBountyHunters();
+        int k = 0;
+        for (auto& n : G.npcs) {
+            if (!n.hunter) continue;
+            Vec3 f = YawToDir(G.pl.yaw), sd(f.z, 0, -f.x);
+            Vec3 p = G.pl.pos + f * (55.0f + k * 4) + sd * ((k - 1) * 4.0f); p.y = g_world.Height(p.x, p.z);
+            n.horsePose.pos = p; n.pose.pos = p; n.horsePose.yaw = G.pl.yaw + PI; n.horsePose.speed = 8; k++;
+        }
+        G.camPitch = 0.02f;
+    }
+    if (at(151.3f)) shot("bounty hunters");
+    if (at(152)) {
+        G.npcs.erase(std::remove_if(G.npcs.begin(), G.npcs.end(), [](const Npc& n) { return n.hunter; }), G.npcs.end());
+        G.lawBounty = 0;
+        // two neighbours chatting in the street
+        int a = -1, b = -1;
+        for (size_t i = 0; i < G.npcs.size(); i++) {
+            Npc& n = G.npcs[i];
+            if (n.role != ROLE_TOWN || n.staff || n.story || n.town != 0 || n.state == NS_DEAD || (int)i == talkI || (int)i == robI) continue;
+            if (a < 0) a = (int)i; else { b = (int)i; break; }
+        }
+        if (a >= 0 && b >= 0) {
+            Npc& na = G.npcs[a]; Npc& nb = G.npcs[b];
+            na.pose.pos = G.TownPoint(-50, 10.8f); nb.pose.pos = G.TownPoint(-48.6f, 10.8f);
+            na.state = nb.state = NS_WANDER;
+            na.chatT = nb.chatT = 12; na.chatAt = nb.pose.pos; nb.chatAt = na.pose.pos; na.chatTurn = 0.2f; nb.chatTurn = 1.6f;
+            na.vel = nb.vel = Vec3(); na.target = na.pose.pos; nb.target = nb.pose.pos;
+            Vec3 mid = (na.pose.pos + nb.pose.pos) * 0.5f;
+            Vec3 pp = G.TownPoint(-49.3f, 4.5f);
+            place(pp, atan2f(mid.x - pp.x, mid.z - pp.z), false);
+            G.camPitch = 0.04f;
+        }
+    }
+    if (at(154.2f)) shot("townsfolk chatting");
+    // the stagecoach
+    if (at(155)) { place(G.TownPoint(-38, -9.6f), g_world.townYaw + PI, false); G.OpenShop(SHOP_STABLE); }
+    if (at(156.5f)) shot("livery stagecoach");
+    if (at(157) && g_world.towns.size() > 3) G.TakeStagecoach(3);
+    if (at(159.5f)) shot("arrived by stagecoach");
 }
 
 // Model viewer for testing (--models): poses people and animals in the main street
@@ -423,7 +550,7 @@ static bool RunFrame() {
                 g_game.Update(1.0f / 30);
                 auto& in = g_platform.in;
                 memcpy(in.keyPrev, in.key, sizeof in.key); memcpy(in.mousePrev, in.mouse, sizeof in.mouse);
-                in.key['E'] = in.key['W'] = in.key[VK_SHIFT] = in.key['M'] = in.key[VK_ESCAPE] = in.key['Q'] = false; in.mouse[0] = in.mouse[1] = false;
+                in.key['E'] = in.key['W'] = in.key[VK_SHIFT] = in.key['M'] = in.key[VK_ESCAPE] = in.key['Q'] = in.key['G'] = in.key['X'] = in.key['Z'] = in.key['B'] = false; in.mouse[0] = in.mouse[1] = false;
             }
             dt = 1.0f / 30;
         }
@@ -442,7 +569,7 @@ static bool RunFrame() {
         }
         if (jumpAt > 5 && prev < 5 && autoT >= 5) { autoT = jumpAt - 1.0f; prev = autoT - 0.01f; }
         Tour(autoT, prev);
-        if (autoT > 122) return false;
+        if (autoT > 160) return false;
     }
     if (models) {
         float prev = autoT;
@@ -469,7 +596,7 @@ static bool RunFrame() {
     s_cpuUpd += c1 - c0; s_cpuWait += c2 - c1; s_cpuRec += c3 - c2; s_cpuPresent += c4 - c3;
     g_renderer.AfterPresent();
     g_platform.EndFrame();
-    if (tour) { auto& in = g_platform.in; in.key['E'] = in.key['W'] = in.key[VK_SHIFT] = in.key['M'] = in.key[VK_ESCAPE] = in.key['Q'] = false; in.mouse[0] = in.mouse[1] = false; }
+    if (tour) { auto& in = g_platform.in; in.key['E'] = in.key['W'] = in.key[VK_SHIFT] = in.key['M'] = in.key[VK_ESCAPE] = in.key['Q'] = in.key['G'] = in.key['X'] = in.key['Z'] = in.key['B'] = false; in.mouse[0] = in.mouse[1] = false; }
 
 #ifdef __EMSCRIPTEN__
     // dynamic resolution: laptops range from integrated GPUs to gaming cards, so trade internal

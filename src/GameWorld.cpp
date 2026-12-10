@@ -28,6 +28,20 @@ void Game::SetupWorldState() {
     spots.push_back({counter(TownPoint(-10, -10.6f)), SHOP_HOTEL, "Ask for a room at the boarding house"});
     spots.push_back({TownPoint(-64, -8.2f), SHOP_BOARD, "Read the bounty board"});
     spots.push_back({TownPoint(-38, -10.6f), SHOP_STABLE, "Visit the livery"});
+    // the other towns: a counter in every store, saloon and hotel, plus their board and livery
+    for (size_t i = 0; i < g_world.interiors.size(); i++) {
+        const Interior& in = g_world.interiors[i];
+        if (in.town < 1) continue;
+        InteriorLayout L = GetInteriorLayout(in.type, in.w, in.d, in.h);
+        Vec3 c = g_world.InteriorPoint((int)i, L.counter.x, L.counter.y);
+        if (in.type == INT_STORE) spots.push_back({c, SHOP_STORE, "Buy from the storekeeper"});
+        else if (in.type == INT_SALOON) spots.push_back({c, SHOP_SALOON, "Order at the bar"});
+        else if (in.type == INT_HOTEL) spots.push_back({c, SHOP_HOTEL, "Ask the clerk for a room"});
+    }
+    for (size_t t = 1; t < g_world.towns.size(); t++) {
+        spots.push_back({g_world.towns[t].board, SHOP_BOARD, "Read the bounty board"});
+        spots.push_back({g_world.towns[t].stable, SHOP_STABLE, "Visit the livery"});
+    }
     lampProps.clear(); campfireProps.clear();
     for (size_t i = 0; i < g_world.props.size(); i++) {
         if (g_world.props[i].mesh == g_world.m.lamp) lampProps.push_back((int)i);
@@ -116,16 +130,22 @@ void Game::SpawnTownsfolk() {
     Rng r(4242 + env.day);
     static const char* greet[] = {"Howdy.", "Evenin', stranger.", "Fine day, ain't it?", "Mind yourself out there.", "Mornin'.", "Watch for wolves past the river.",
                                   "Heard there's outlaws up in the hills.", "Welcome to Harlow's Rest."};
-    for (int i = 0; i < 14; i++) {
-        Npc n; n.role = ROLE_TOWN; n.state = NS_WANDER;
-        n.outfit = RandomOutfit(r, ROLE_TOWN);
-        n.pose.pos = TownPoint(r.Range(-100, 110), r.Chance(0.5f) ? r.Range(-11.5f, -10) : r.Range(10, 11.5f));
-        n.target = n.pose.pos; n.home = n.pose.pos;
-        n.timer = r.Range(0, 5);
-        n.hp = 60; n.maxHp = 60;
-        n.say = greet[i % 8];
-        n.pose.yaw = r.Range(0, TAU);
-        npcs.push_back(n);
+    (void)greet;
+    for (size_t t = 0; t < g_world.towns.size(); t++) {
+        const Town& T = g_world.towns[t];
+        int count = t == 0 ? 14 : 7;
+        for (int i = 0; i < count; i++) {
+            Npc n; n.role = ROLE_TOWN; n.state = NS_WANDER; n.town = (int)t;
+            n.outfit = RandomOutfit(r, ROLE_TOWN);
+            float L = T.halfLen * 0.8f;
+            n.pose.pos = g_world.TownAt((int)t, r.Range(-L, L), r.Chance(0.5f) ? r.Range(-11.5f, -10) : r.Range(10, 11.5f));
+            n.target = n.pose.pos; n.home = n.pose.pos;
+            n.timer = r.Range(0, 5);
+            n.hp = 60; n.maxHp = 60;
+            n.pose.yaw = r.Range(0, TAU);
+            InitNpcPersona(n, r);
+            npcs.push_back(n);
+        }
     }
     // the people who work inside: bartender, storekeepers, teller, clerk, deputy, and a few regulars
     static const char* jobLines[10][3] = {
@@ -155,6 +175,8 @@ void Game::SpawnTownsfolk() {
             n.sitting = n.postSit = sp.sit; n.pose.sitting = sp.sit;
             n.hp = 60; n.maxHp = 60;
             n.say = jobLines[std::min(sp.job, 9)][r.Int(0, 2)];
+            n.job = sp.job; n.town = in.town;
+            InitNpcPersona(n, r);
             npcs.push_back(n);
         }
     }
@@ -163,6 +185,7 @@ void Game::SpawnTownsfolk() {
     s.pose.pos = TownPoint(-60, -5.8f); s.home = s.pose.pos; s.target = s.pose.pos;
     s.pose.yaw = g_world.townYaw + PI;   // facing across the street
     s.hp = 200; s.maxHp = 200; s.say = "Board's got fresh paper on it, friend.";
+    s.town = 0; InitNpcPersona(s, r); s.given = "Abel Cole";
     npcs.push_back(s);
 }
 
@@ -288,7 +311,7 @@ void Game::UpdateSpawning(float dt) {
     ambushTimer -= dt;
     if (ambushTimer < 0 && pl.mounted && horse.speed > 6) {
         Vec4 bi = g_world.Biome(p.x, p.z);
-        bool farFromTown = DistanceXZ(p, g_world.townCenter) > 550;
+        bool farFromTown = g_world.TownOf(p, 380) < 0;
         bool farFromCamps = true;
         for (auto& c : camps) if (DistanceXZ(p, g_world.places[c.place].pos) < 350) farFromCamps = false;
         if (bi.w > 0.4f && farFromTown && farFromCamps) { SpawnAmbush(); ambushTimer = g_rng.Range(300, 520); }
@@ -387,7 +410,7 @@ void Game::KillNpc(Npc& n, const Vec3& dir) {
     g_audio.Play3D(SFX_DEATH, n.pose.pos, 0.6f, g_rng.Range(0.85f, 1.1f));
     if (n.role == ROLE_LEADER && n.bounty >= 0 && bounties[n.bounty].status == 1) {
         bounties[n.bounty].status = 2;
-        Notify(bounties[n.bounty].name + " is dead", Format("Return to the bounty board in Harlow's Rest to collect $%d.", bounties[n.bounty].reward), 7);
+        Notify(bounties[n.bounty].name + " is dead", Format("Return to any bounty board to collect $%d.", bounties[n.bounty].reward), 7);
         SetWaypoint(TownPoint(-64, -8));
         g_audio.Play(SFX_CHIME, 0.8f);
     }
@@ -501,6 +524,7 @@ void Game::UpdateOutlaw(Npc& n, float dt, float dist) {
 
 void Game::UpdateTownsfolk(Npc& n, float dt, float dist) {
     n.pose.weapon = 0;
+    if (dist > 450 && !n.witness && n.state != NS_DEAD) { n.vel = Vec3(); return; }   // nobody's watching: save the work
     bool pinned = false;   // staff at their post (may be inside a sofa or behind a counter: no collision push)
     float speedWant = 0;
     Vec3 moveTo = n.pose.pos;
@@ -508,6 +532,12 @@ void Game::UpdateTownsfolk(Npc& n, float dt, float dist) {
     if (n.state == NS_DEAD) {
         n.pose.death = std::min(1.0f, n.pose.death + dt * 0.95f);
         n.deadTime += dt; n.pose.speed = 0;
+        return;
+    }
+    if (n.handsUp > 0) {   // held up: stand still, face the gun
+        n.vel = Vec3(); n.sitting = false; n.pose.sitting = false;
+        n.pose.yaw += WrapAngle(atan2f(pl.pos.x - n.pose.pos.x, pl.pos.z - n.pose.pos.z) - n.pose.yaw) * Saturate(dt * 6);
+        n.pose.wave = 0;
         return;
     }
     if (n.state == NS_FLEE) {
@@ -523,18 +553,32 @@ void Game::UpdateTownsfolk(Npc& n, float dt, float dist) {
         float off = DistanceXZ(n.pose.pos, n.home);
         if (off > 0.25f) { moveTo = n.home; speedWant = off > 3 ? 1.6f : 0.9f; n.sitting = false; }
         else { n.pose.pos.x = n.home.x; n.pose.pos.z = n.home.z; n.vel = Vec3(); pinned = true; }
+    } else if (n.chatT > 0) {   // passing the time of day with a neighbour
+        n.chatT -= dt; n.chatTurn -= dt;
+        if (n.chatTurn <= 0 && dist < 40) {
+            n.chatTurn = 4.3f;
+            NpcSay(n, SmallTalk(n, n.chatLines == 0 ? true : g_rng.Chance(0.35f)));
+            n.chatLines++;
+        }
+        if (n.chatT <= 0) { n.chatLines = 0; n.timer = 0; }
+        n.talking = n.chatT > 0;
     } else {
+        n.talking = false;
         n.timer -= dt;
         if (n.timer < 0) {
             n.timer = g_rng.Range(5, 14);
-            if (g_rng.Chance(0.65f)) n.target = TownPoint(g_rng.Range(-100, 110), g_rng.Chance(0.5f) ? g_rng.Range(-11.5f, -10) : g_rng.Range(10, 11.5f));
-            else n.target = TownPoint(g_rng.Range(-100, 110), g_rng.Range(-7, 7));
+            int t = n.town >= 0 ? n.town : 0;
+            float L = g_world.towns[t].halfLen * 0.8f;
+            if (g_rng.Chance(0.65f)) n.target = g_world.TownAt(t, g_rng.Range(-L, L), g_rng.Chance(0.5f) ? g_rng.Range(-11.5f, -10) : g_rng.Range(10, 11.5f));
+            else n.target = g_world.TownAt(t, g_rng.Range(-L, L), g_rng.Range(-7, 7));
         }
         if (DistanceXZ(n.pose.pos, n.target) > 1) { moveTo = n.target; speedWant = 1.35f; }
     }
     // greet the player
-    if (dist < 6 && !pl.mounted && n.state != NS_FLEE && n.sayT <= 0 && n.waveT <= 0 && state == GS_PLAY) {
-        n.sayT = 3.5f; n.waveT = 25;
+    if (dist < 6 && !pl.mounted && n.state != NS_FLEE && n.sayT <= 0 && n.waveT <= 0 && n.replyT <= 0 && state == GS_PLAY && !n.story && n.chatT <= 0 && !n.enc) {
+        n.waveT = g_rng.Range(25, 45);
+        if (g_rng.Chance(0.7f)) NpcSay(n, NpcLine(n, 0));   // something of their own to say, or just a nod and a wave
+        else { n.sayT = 3.0f; n.say.clear(); }
         speedWant = 0;
     }
     if (n.sayT > 0 && dist < 10) speedWant = 0;
@@ -548,7 +592,8 @@ void Game::UpdateTownsfolk(Npc& n, float dt, float dist) {
     bool settled = n.staff && n.state != NS_FLEE && DistanceXZ(n.pose.pos, n.home) <= 0.25f;
     if (n.staff) n.sitting = settled && n.postSit;
     n.pose.sitting = n.sitting;
-    if (n.sayT > 0 && dist < 10 && !(settled && n.sitting)) faceYaw = atan2f(pl.pos.x - n.pose.pos.x, pl.pos.z - n.pose.pos.z);
+    if (n.chatT > 0) faceYaw = atan2f(n.chatAt.x - n.pose.pos.x, n.chatAt.z - n.pose.pos.z);
+    else if (n.sayT > 0 && dist < 10 && !(settled && n.sitting)) faceYaw = atan2f(pl.pos.x - n.pose.pos.x, pl.pos.z - n.pose.pos.z);
     else if (settled) faceYaw = n.homeYaw;
     else if (Length(n.vel) > 0.3f) faceYaw = atan2f(n.vel.x, n.vel.z);
     n.pose.yaw += WrapAngle(faceYaw - n.pose.yaw) * Saturate(dt * 5);
@@ -563,7 +608,13 @@ void Game::UpdateNpcs(float dt) {
         n.flash = std::max(0.0f, n.flash - dt * 6);
         n.sayT = std::max(0.0f, n.sayT - dt);
         n.pose.recoil = std::max(0.0f, n.pose.recoil - dt * 5);
+        if (n.hunter && n.mounted && n.state == NS_DEAD) {   // shot out of the saddle
+            n.mounted = false; n.pose.riding = false; n.horsePose.speed = 0;
+            n.pose.pos = n.horsePose.pos + Vec3(cosf(n.horsePose.yaw) * 1.1f, 0, -sinf(n.horsePose.yaw) * 1.1f);
+            n.pose.pos.y = g_world.FloorHeight(n.pose.pos.x, n.pose.pos.z);
+        }
         if (n.story) UpdateStoryNpc(n, dt, dist);
+        else if (n.hunter && n.mounted) UpdateHunter(n, dt, dist);
         else if (n.role == ROLE_LAWMAN) UpdateLawman(n, dt, dist);
         else if (n.role == ROLE_TOWN || n.role == ROLE_SHERIFF) UpdateTownsfolk(n, dt, dist);
         else UpdateOutlaw(n, dt, dist);

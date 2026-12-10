@@ -217,10 +217,14 @@ void World::CarveRiverAndRoads(Rng& rng) {
     // Roads: from town to the lake, the mountains, the badlands, the western hills.
     Vec2 town(townCenter.x, townCenter.z);
     Vec2 dests[] = {Vec2(560, 150), Vec2(-60, 1250), Vec2(40, -1350), Vec2(-1350, -120), Vec2(1150, -700), Vec2(-900, -900)};
+    // three of the roads lead to the other towns
+    for (size_t t = 1; t < towns.size() && t <= 3; t++) dests[t] = Vec2(towns[t].center.x, towns[t].center.z);
     roads.clear();
-    // main street segment
-    Vec2 dirS(cosf(townYaw), -sinf(townYaw));
-    roads.push_back({town - dirS * 130, town + dirS * 130});
+    // main street segments
+    for (const Town& T : towns) {
+        Vec2 c(T.center.x, T.center.z), dirS(cosf(T.yaw), -sinf(T.yaw));
+        roads.push_back({c - dirS * T.halfLen, c + dirS * T.halfLen});
+    }
     for (auto& d : dests) {
         Vec2 a = town;
         int n = 14;
@@ -556,4 +560,26 @@ float World::FloorHeight(float x, float z) const {
             return std::max(g, in.pos.y + S.porchY);                                                                           // porch deck
     }
     return g;
+}
+
+// ------------------------------------------------------------------ towns
+Vec3 World::TownAt(int t, float along, float side) const {
+    const Town& T = towns[std::max(0, std::min(t, (int)towns.size() - 1))];
+    Vec3 A(cosf(T.yaw), 0, -sinf(T.yaw)), N(sinf(T.yaw), 0, cosf(T.yaw));
+    Vec3 p = T.center + A * along + N * side;
+    p.y = Height(p.x, p.z);
+    return p;
+}
+int World::TownOf(const Vec3& p, float extra) const {
+    for (size_t i = 0; i < towns.size(); i++)
+        if (Length(Vec2(p.x - towns[i].center.x, p.z - towns[i].center.z)) < towns[i].radius + extra) return (int)i;
+    return -1;
+}
+int World::NearestTown(const Vec3& p) const {
+    int best = 0; float bd = 1e18f;
+    for (size_t i = 0; i < towns.size(); i++) {
+        float d = Length(Vec2(p.x - towns[i].center.x, p.z - towns[i].center.z));
+        if (d < bd) { bd = d; best = (int)i; }
+    }
+    return best;
 }

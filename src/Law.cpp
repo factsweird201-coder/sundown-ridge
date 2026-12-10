@@ -13,10 +13,13 @@ bool Lawful(const Npc& n) { return n.role == ROLE_TOWN || n.role == ROLE_SHERIFF
 bool LawSide(const Npc& n) { return n.role == ROLE_SHERIFF || n.role == ROLE_LAWMAN; }
 }
 
-void Game::Crime(Npc& v, bool killed) {
+void Game::CrimeRobbery(Npc& v) { Crime(v, false, "Robbery", 25); }
+
+void Game::Crime(Npc& v, bool killed, const char* whatOverride, int amountOverride) {
     const bool lawVictim = LawSide(v);
     int amount = killed ? (lawVictim ? 60 : 40) : (lawVictim ? 15 : 10);
     std::string what = killed ? (lawVictim ? "Murder of a lawman" : "Murder") : (lawVictim ? "Assaulting a lawman" : "Assault");
+    if (whatOverride) { what = whatOverride; amount = amountOverride; }
     // everyone near enough to see or hear it scatters
     for (auto& o : npcs)
         if (o.role == ROLE_TOWN && !o.story && o.state != NS_DEAD && Distance(o.pose.pos, pl.pos) < 60) { o.state = NS_FLEE; o.timer = 10; }
@@ -294,7 +297,7 @@ void Game::PayBounty() {
     if (lawBounty <= 0) return;
     if (pl.money < lawBounty) { Notify("Not enough money", Format("Your bounty is $%d.", lawBounty), 3); return; }
     pl.money -= lawBounty;
-    Notify("Bounty paid", Format("$%d paid. Your name is clear in Harlow's Rest.", lawBounty), 4);
+    Notify("Bounty paid", Format("$%d paid. Your name is clear.", lawBounty), 4);
     lawBounty = 0; lawRecogT = 0;
     g_audio.Play(SFX_CHIME, 0.6f);
 }

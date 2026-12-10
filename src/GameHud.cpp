@@ -145,6 +145,7 @@ void Game::DrawPlayHud() {
     DrawCores(mcx + mr + u.S(34), mcy - mr + u.S(26));
     DrawCompass();
     DrawLawHud();
+    DrawTalkHud();
     // money / time
     float rx = u.w - u.S(48), ty = u.S(36);
     u.Text(Format("$%d", pl.money), rx, ty, u.S(44), Parch(), ALIGN_RIGHT, FONT_BODY);
@@ -472,7 +473,7 @@ void Game::DrawMap() {
         if (!inMap(q)) continue;
         bool bountyCamp = false;
         if (pc.type == 1) { int ci = CampOfPlace((int)i); if (ci >= 0) { for (auto& b : bounties) if (b.camp == ci && b.status == 1) bountyCamp = true; if (!camps[ci].discovered && !bountyCamp) continue; } }
-        else if (!pc.discovered && pc.type != 2) continue;
+        else if (!pc.discovered && pc.type != 2 && pc.type != 0) continue;   // towns are always on the map
         if (pc.type == 2 && !pc.discovered) { u.Text("?", q.x, q.y - u.S(14), u.S(26), Ink(0.55f), ALIGN_CENTER, FONT_BODY, false); continue; }
         u32 col = pc.type == 0 ? Ink(0.95f) : (pc.type == 1 ? Blood(bountyCamp ? 1.0f : 0.8f) : (pc.type == 2 ? RGBA(0.15f, 0.3f, 0.45f, 0.95f) : Ink(0.75f)));
         if (pc.type == 0) { u.Rect(q.x - u.S(7), q.y - u.S(7), u.S(14), u.S(14), col); }
@@ -639,9 +640,9 @@ void Game::DrawControls() {
     struct K { const char* key; const char* what; };
     static const K left[] = {{"W A S D", "Move / steer horse"}, {"Mouse", "Look"}, {"Shift", "Sprint / spur horse (tap to gallop)"}, {"Space", "Jump"},
                              {"C", "Crouch (sneak)"}, {"E", "Interact, mount, dismount"}, {"H", "Whistle for your horse"}, {"V", "Cinematic ride to waypoint"},
-                             {"T", "Drink health tonic"}, {"M", "Map"}, {"Esc", "Pause"}};
+                             {"T", "Drink health tonic"}, {"G", "Greet, chat, defuse"}, {"X", "Antagonize"}, {"M", "Map"}, {"Esc", "Pause"}};
     static const K right[] = {{"Q  or right mouse", "Aim (tap Q to lock)"}, {"Left mouse", "Shoot"}, {"R", "Reload"}, {"1 / 2  or wheel", "Revolver / rifle"},
-                              {"F (while aiming)", "Steady Hand (slow time)"}, {"P", "Photo mode"}, {"F5", "Quick save"}, {"F12", "Screenshot"},
+                              {"F (while aiming)", "Steady Hand (slow time)"}, {"Z (aiming at someone)", "Hold up / rob"}, {"B", "Brush or pat your horse"}, {"P", "Photo mode"}, {"F5", "Quick save"}, {"F12", "Screenshot"},
                               {"Alt + Enter", "Fullscreen"}, {"Gamepad", "Fully supported (XInput)"}};
     for (size_t i = 0; i < sizeof left / sizeof left[0]; i++) {
         float yy = y + u.S(120) + i * u.S(46);

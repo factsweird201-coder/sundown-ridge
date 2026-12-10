@@ -31,6 +31,14 @@ struct Npc {
     QuadPose horsePose; HorseLook horseLook;
     float lostT = 0;         // lawman: time since the player was last seen
     int story = 0;   // story character id (Story.cpp), 0 = none
+    // conversation (Talk.cpp)
+    int town = -1, job = -1, mood = 0, persona = 0, met = 0;   // home town, staff job (Interiors.h), temperament, times greeted
+    float annoy = 0, replyT = 0, talkT = 0, handsUp = 0, handsUpT = 0;
+    bool armed = false, robbed = false;
+    std::string given, reply;   // their own name (told once you've met), a line waiting to be said
+    // roadside encounters, bounty hunters, chatting with each other (Encounters.cpp)
+    int enc = 0, encKind = 0; bool encDone = false, hunter = false; float encT = 0;
+    float chatT = 0, chatTurn = 0; int chatLines = 0; Vec3 chatAt;
     std::string name, say;
     std::vector<HitSphere> hits;
 };
@@ -107,6 +115,7 @@ struct PlayerHorse {
     float stamina = 100, speed = 0, gallopBoost = 0, bumpT = 0, idleT = 0, hoofAcc = 0;
     bool called = false;
     std::string name = "Juniper";
+    int bond = 1; float bondXP = 0, brushT = 0;   // bond 1..4: brushing, patting and riding together
 };
 
 struct Settings {
@@ -186,7 +195,7 @@ public:
     Vec3 lawCenter;
     float lawRadius = 0, lawUnseenT = 0, lawSpawnT = 0, lawWitnessT = 0, lawIntimidT = 0, lawRecogT = 0, lawFlashT = 0;
     bool lawSeen = false;
-    void Crime(Npc& victim, bool killed);
+    void Crime(Npc& victim, bool killed, const char* what = nullptr, int amount = 0);
     void StartWanted(const std::string& why);
     void EndWanted(bool escaped);
     void SpawnLawmen(int count);
@@ -195,6 +204,28 @@ public:
     void LawOnDeath();
     void PayBounty();
     void DrawLawHud();
+    // talking to people (Talk.cpp)
+    int talkNpc = -1, holdupNpc = -1;
+    std::string plSay, talkPrompt; float plSayT = 0;
+    void InitNpcPersona(Npc& n, Rng& r);
+    std::string NpcLine(Npc& n, int kind);
+    void PlayerSays(const std::string& s);
+    void NpcSay(Npc& n, const std::string& s, float delay = 0);
+    void UpdateTalk(float dt);
+    void DrawTalkHud();
+    void CrimeRobbery(Npc& victim);
+    // life on the trail (Encounters.cpp)
+    int encounterSeq = 0; float encounterTimer = 150, hunterTimer = 90, chatterTimer = 0;
+    void UpdateEncounters(float dt);
+    void SpawnRobberyEncounter(const Vec3& at);
+    void SpawnSnakebiteEncounter(const Vec3& at);
+    void SpawnBountyHunters();
+    void UpdateHunter(Npc& n, float dt, float dist);
+    void TakeStagecoach(int town);
+    void UpdateHorseBond(float dt);
+    void AddHorseBond(float xp);
+    void UpdateTownChatter(float dt);
+    std::string SmallTalk(const Npc& n, bool opener);
     float combatT = 0;   // time since last combat
     float ambushTimer = 240, wolfTimer = 0, spawnTimer = 0, birdTimer = 0, thunderT = 30;
     int greetCooldown = 0;

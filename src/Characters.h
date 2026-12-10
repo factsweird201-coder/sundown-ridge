@@ -32,6 +32,7 @@ struct HumanPose {
     float recoil = 0;
     bool sitting = false;
     float wave = 0;                   // greeting wave 0..1
+    float handsUp = 0;                // held up: both hands raised 0..1
     float crouch = 0;
     // animation extras (all 0 = off)
     float lean = 0;                   // bank into turns (radians, + leans right)

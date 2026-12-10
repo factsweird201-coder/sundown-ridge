@@ -42,7 +42,15 @@ struct Place {
 struct RoadSegment { Vec2 a, b; };
 
 // a walk-in building (layout in Interiors.h); pos = foundation base centre, yaw as its prop
-struct Interior { Vec3 pos; float yaw = 0, w = 0, d = 0, h = 0, fz = 0, ceil = 3.6f; int type = 0, prop = -1; InteriorShape s; };
+struct Interior { Vec3 pos; float yaw = 0, w = 0, d = 0, h = 0, fz = 0, ceil = 3.6f; int type = 0, prop = -1, town = -1; InteriorShape s; };
+
+// a settlement: Harlow's Rest is towns[0]; the street runs along A = (cos yaw, 0, -sin yaw) through the centre
+struct Town {
+    std::string name, store, saloon, hotel;   // and what their businesses are called
+    Vec3 center; float yaw = 0, radius = 175, halfLen = 130;
+    Vec3 board, stable;                       // bounty board and livery (shop spots)
+    int theme = 0;                            // 0 prairie, 1 desert mining, 2 mountain, 3 river
+};
 
 class World {
 public:
@@ -77,6 +85,10 @@ public:
     std::vector<u32> mapPixels;              // 512^2 parchment map
     Vec3 townCenter, spawnPoint;
     float townYaw = 0;
+    std::vector<Town> towns;
+    Vec3 TownAt(int t, float along, float side) const;       // a point on a town's street grid, on the ground
+    int TownOf(const Vec3& p, float extra = 0) const;        // which town p is in, or -1
+    int NearestTown(const Vec3& p) const;
     u32 seed = 1;
 
     // mesh ids
@@ -94,6 +106,9 @@ private:
     void CarveRiverAndRoads(Rng& rng);
     void ComputeBiomes();
     void PlaceTown(Rng& rng);
+    void PlaceSmallTown(Rng& rng, int t);
+    void ChooseTownSites();
+    int curTown = -1;   // set while a town is being built: walk-ins get tagged with it
     void PlacePlaces(Rng& rng);
     void PlaceVegetation(Rng& rng);
     void BuildMap();

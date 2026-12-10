@@ -17,17 +17,28 @@ void World::Generate(u32 s, const std::function<void(float, const char*)>& progr
     th = std::max(th, kWaterLevel + 6);
     townCenter.y = th;
     FlattenArea(townCenter, 150, 90, th);
+    towns.clear();
+    {
+        Town T; T.name = "Harlow's Rest"; T.store = "Harlow's General Store"; T.saloon = "The Lucky Spur Saloon"; T.hotel = "Grand Frontier Hotel";
+        T.center = townCenter; T.yaw = townYaw; T.radius = 175; T.halfLen = 130; T.theme = 0;
+        towns.push_back(T);
+    }
+    ChooseTownSites();
 
     progress(0.45f, "Cutting the wagon roads");
     CarveRiverAndRoads(rng);
     FlattenArea(townCenter, 140, 40, th);
+    for (size_t t = 1; t < towns.size(); t++) FlattenArea(towns[t].center, 92, 30, towns[t].center.y);
 
     progress(0.6f, "Painting the land");
     ComputeBiomes();
 
     progress(0.7f, "Building the town");
     props.clear(); places.clear();
+    curTown = 0;
     PlaceTown(rng);
+    for (size_t t = 1; t < towns.size(); t++) { curTown = (int)t; PlaceSmallTown(rng, (int)t); }
+    curTown = -1;
     PlacePlaces(rng);
     progress(0.8f, "Planting forests");
     PlaceVegetation(rng);
@@ -62,6 +73,7 @@ void World::AddWalkIn(Prop pr, int type, float w, float d, float h) {
     in.s = GetInteriorShape(type, w, d, h);
     in.fz = in.s.frontOuter; in.ceil = in.s.ceil;
     in.prop = (int)props.size() - 1;
+    in.town = curTown;
     interiors.push_back(in);
     const InteriorShape& S = in.s;
     const InteriorLayout L = GetInteriorLayout(type, w, d, h);
@@ -148,6 +160,7 @@ void World::PlaceTown(Rng& rng) {
     prop(m.well, at(82, 0), 0, 1.0f, PK_SMALL, 900, MAT_ROCK);
     prop(m.bounty, at(-64, -9.5f), streetYaw + PI * 0.5f + PI, 0.4f, PK_SMALL, 600);
     places.push_back({"Harlow's Rest", c, 170, 0});
+    towns[0].board = at(-64, -8.2f); towns[0].stable = at(-38, -10.6f);
     // lamps, barrels, crates, hitches, troughs, wagons
     for (float a = -105; a <= 110; a += 26) {
         prop(m.lamp, at(a, 9.6f), FaceYaw(Vec2(-N.x, -N.z)), 0.15f, PK_SMALL, 700);
@@ -178,6 +191,116 @@ void World::PlaceTown(Rng& rng) {
     prop(m.signpost, at(-140, 11), streetYaw, 0.2f, PK_SMALL, 500);
 }
 
+// Three smaller towns out along the roads: the flattest ground near each rough site.
+void World::ChooseTownSites() {
+    struct Def { const char* name; const char* store; const char* saloon; const char* hotel; Vec2 c; int theme; };
+    const Def defs[] = {
+        {"Elk Pass", "Timberline Mercantile", "The Antler Saloon", "Elk Pass Lodge", Vec2(-60, 1250), 2},
+        {"Copper Gulch", "Gulch Supply & Assay", "The Rusty Nail", "Miner's Rest Hotel", Vec2(40, -1350), 1},
+        {"Riverbend", "Riverbend Dry Goods", "The Paddlewheel", "Bend House Hotel", Vec2(-1350, -120), 3},
+    };
+    Rng rng(seed * 7 + 3);
+    for (const Def& d : defs) {
+        Vec3 best(d.c.x, Height(d.c.x, d.c.y), d.c.y); float bestScore = -1e9f;
+        for (int i = 0; i < 700; i++) {
+            float a = rng.Range(0, TAU), r = sqrtf(rng.F()) * 300;
+            float x = d.c.x + cosf(a) * r, z = d.c.y + sinf(a) * r;
+            if (fabsf(x) > kPlayHalf - 260 || fabsf(z) > kPlayHalf - 260) continue;
+            float h = Height(x, z);
+            if (h < kWaterLevel + 7 || h > 330) continue;
+            float spread = 0;   // how far the ground strays from h over the town's footprint
+            for (int k = 0; k < 16; k++) {
+                float ka = k * TAU / 16, kr = (k & 1) ? 45.0f : 85.0f;
+                spread = std::max(spread, fabsf(Height(x + cosf(ka) * kr, z + sinf(ka) * kr) - h));
+            }
+            float score = -spread - r * 0.012f;
+            if (score > bestScore) { bestScore = score; best = Vec3(x, h, z); }
+        }
+        Town T; T.name = d.name; T.store = d.store; T.saloon = d.saloon; T.hotel = d.hotel; T.theme = d.theme;
+        T.center = best; T.radius = 115; T.halfLen = 80;
+        Vec2 dir = Normalize(Vec2(best.x - townCenter.x, best.z - townCenter.z));   // the street lines up with the road in
+        T.yaw = atan2f(-dir.y, dir.x);
+        FlattenArea(best, 95, 70, best.y);
+        towns.push_back(T);
+    }
+}
+
+// A small town: one street of false fronts, a sheriff, a few homes, its own livery and bounty board.
+void World::PlaceSmallTown(Rng& rng, int t) {
+    Town& T = towns[t];
+    Vec3 A(cosf(T.yaw), 0, -sinf(T.yaw)), N(sinf(T.yaw), 0, cosf(T.yaw));
+    auto at = [&](float along, float side) { return TownAt(t, along, side); };
+    auto building = [&](int mesh, float along, int sideSign, float w, float d, float h, int interior) {
+        float off = 9.0f + 2.8f + d * 0.5f;
+        Vec3 p = at(along, sideSign * off);
+        Vec2 face = Vec2(-N.x * sideSign, -N.z * sideSign);
+        Prop pr; pr.mesh = mesh; pr.pos = p; pr.yaw = FaceYaw(face); pr.kind = PK_BUILDING; pr.material = mesh == m.stable ? MAT_WOOD : MAT_BUILDING;
+        pr.box = Vec2(w * 0.5f + 0.2f, d * 0.5f + 0.2f); pr.height = h + 2; pr.drawDist = 2600; pr.bound = std::max(w, d) * 0.8f + h;
+        if (mesh == m.stable) AddOpenShed(pr);
+        else if (interior) AddWalkIn(pr, interior, w, d, h);
+        else AddProp(pr);
+        return p;
+    };
+    auto prop = [&](int mesh, Vec3 p, float yaw, float collide, PropKind k, float dd = 500, float mat = MAT_WOOD) {
+        Prop pr; pr.mesh = mesh; pr.pos = p; pr.yaw = yaw; pr.collide = collide; pr.kind = k; pr.drawDist = dd; pr.material = mat; pr.height = 3; pr.bound = 3;
+        AddProp(pr);
+    };
+    struct B { int mesh; float along; int side; float w, d, h; int interior; };
+    std::vector<B> list;
+    switch (T.theme) {
+    case 1:   // Copper Gulch: dusty, a bank for the assay money, cabins for the miners
+        list = {{m.saloon, -36, 1, 12, 16, 8, INT_SALOON}, {m.store, -10, 1, 9, 12, 5, INT_STORE}, {m.bank, 14, 1, 9, 11, 5, INT_BANK},
+                {m.house[0], 38, 1, 7, 6, 4, INT_CABIN}, {m.house[0], 56, 1, 7, 6, 4, INT_CABIN},
+                {m.sheriff, -34, -1, 8, 10, 5, INT_SHERIFF}, {m.hotel, -8, -1, 11, 14, 8, INT_HOTEL}, {m.stable, 20, -1, 13, 7, 4, 0},
+                {m.house[0], 44, -1, 7, 6, 4, INT_CABIN}};
+        break;
+    case 2:   // Elk Pass: a timber town with a church at the head of the street
+        list = {{m.saloon, -40, 1, 12, 16, 8, INT_SALOON}, {m.store, -14, 1, 9, 12, 5, INT_STORE}, {m.house[0], 8, 1, 7, 6, 4, INT_CABIN},
+                {m.house[1], 28, 1, 9, 7, 4, INT_HOUSE},
+                {m.sheriff, -38, -1, 8, 10, 5, INT_SHERIFF}, {m.hotel, -12, -1, 11, 14, 8, INT_HOTEL}, {m.stable, 14, -1, 13, 7, 4, 0},
+                {m.house[0], 36, -1, 7, 6, 4, INT_CABIN}};
+        break;
+    default:  // Riverbend: farm country, a barn and painted houses
+        list = {{m.saloon, -38, 1, 12, 16, 8, INT_SALOON}, {m.store, -12, 1, 9, 12, 5, INT_STORE}, {m.bank, 12, 1, 9, 11, 5, INT_BANK},
+                {m.house[1], 36, 1, 9, 7, 4, INT_HOUSE},
+                {m.sheriff, -36, -1, 8, 10, 5, INT_SHERIFF}, {m.hotel, -10, -1, 11, 14, 8, INT_HOTEL}, {m.stable, 16, -1, 13, 7, 4, 0},
+                {m.house[1], 40, -1, 9, 7, 4, INT_HOUSE}, {m.barn, 64, -1, 12, 16, 9, INT_BARN}};
+        break;
+    }
+    float boardAlong = 0, stableAlong = 0;
+    for (auto& b : list) {
+        building(b.mesh, b.along, b.side, b.w, b.d, b.h, b.interior);
+        if (b.mesh == m.sheriff) boardAlong = b.along;
+        if (b.mesh == m.stable) stableAlong = b.along;
+    }
+    if (T.theme == 2) {   // church facing back down the street
+        Vec3 p = at(68, 0);
+        Prop pr; pr.mesh = m.church; pr.pos = p; pr.yaw = FaceYaw(Vec2(-A.x, -A.z)); pr.kind = PK_BUILDING; pr.material = MAT_BUILDING;
+        pr.box = Vec2(5.3f, 9.3f); pr.height = 12; pr.drawDist = 3000; pr.bound = 20;
+        AddWalkIn(pr, INT_CHURCH, 10, 18, 12);
+    }
+    float streetYaw = FaceYaw(Vec2(A.x, A.z));
+    prop(m.bounty, at(boardAlong, -9.5f), streetYaw + PI * 0.5f + PI, 0.4f, PK_SMALL, 600);
+    T.board = at(boardAlong, -8.2f); T.stable = at(stableAlong, -10.6f);
+    places.push_back({T.name, T.center, T.radius, 0});
+    if (T.theme == 1) { Prop pr; pr.mesh = m.waterTower; pr.pos = at(-20, 34); pr.collide = 2.6f; pr.height = 12; pr.kind = PK_BUILDING; pr.drawDist = 3000; pr.bound = 12; pr.material = MAT_WOOD; AddProp(pr); }
+    if (T.theme == 3) { Prop pr; pr.mesh = m.windmillBase; pr.pos = at(4, 36); pr.collide = 1.8f; pr.height = 10; pr.kind = PK_BUILDING; pr.drawDist = 2600; pr.bound = 12; pr.material = MAT_METAL; AddProp(pr); }
+    for (float a = -60; a <= 60; a += 24) {
+        prop(m.lamp, at(a, 9.6f), FaceYaw(Vec2(-N.x, -N.z)), 0.15f, PK_SMALL, 700);
+        prop(m.lamp, at(a + 12, -9.6f), FaceYaw(Vec2(N.x, N.z)), 0.15f, PK_SMALL, 700);
+    }
+    for (int i = 0; i < 14; i++) {
+        int sd = rng.Chance(0.5f) ? 1 : -1;
+        prop(rng.Chance(0.55f) ? m.barrel : m.crate, at(rng.Range(-60, 60), sd * rng.Range(10.2f, 11.2f)), rng.Range(0, TAU), 0.45f, PK_SMALL, 350);
+    }
+    for (int i = 0; i < 2; i++) prop(m.trough, at(-30 + i * 46.0f, (i & 1) ? 7.8f : -7.8f), streetYaw, 0.8f, PK_SMALL, 400);
+    for (int i = 0; i < 3; i++) prop(m.hitchPost, at(-26 + i * 30.0f, (i & 1) ? -8.4f : 8.4f), streetYaw, 0, PK_SMALL, 400);
+    prop(m.wagon, at(rng.Range(-50, 50), rng.Chance(0.5f) ? 5.0f : -5.0f), streetYaw + rng.Range(-0.3f, 0.3f), 1.6f, PK_SMALL, 900);
+    for (int i = 0; i < 2; i++) prop(m.bench, at(-20 + i * 36.0f, i & 1 ? 12.4f : -12.4f), FaceYaw(Vec2((i & 1 ? -1 : 1) * N.x, (i & 1 ? -1 : 1) * N.z)), 0, PK_SMALL, 300);
+    prop(m.signpost, at(-T.halfLen + 6, 11), streetYaw, 0.2f, PK_SMALL, 500);
+    prop(m.well, at(T.theme == 2 ? 50 : 72, 0), 0, 1.0f, PK_SMALL, 900, MAT_ROCK);
+}
+
 void World::PlacePlaces(Rng& rng) {
     auto prop = [&](int mesh, Vec3 p, float yaw, float collide, PropKind k, float dd, float mat, float height = 3) {
         Prop pr; pr.mesh = mesh; pr.pos = p; pr.yaw = yaw; pr.collide = collide; pr.kind = k; pr.drawDist = dd; pr.material = mat;
@@ -197,7 +320,9 @@ void World::PlacePlaces(Rng& rng) {
             float flat = std::min({slopeAt(x, z), slopeAt(x + 12, z), slopeAt(x - 12, z), slopeAt(x, z + 12), slopeAt(x, z - 12)});
             if (flat < minFlat) continue;
             if (RoadDistance(x, z) < 60) continue;
-            if (Length(Vec2(x - townCenter.x, z - townCenter.z)) < 500) continue;
+            bool nearTown = false;
+            for (const Town& T : towns) if (Length(Vec2(x - T.center.x, z - T.center.z)) < (T.radius > 150 ? 500.0f : 420.0f)) nearTown = true;
+            if (nearTown) continue;
             float score = flat - r / radius * 0.3f + rng.F() * 0.1f;
             if (score > bestScore) { bestScore = score; best = Vec3(x, h, z); }
         }
@@ -239,7 +364,9 @@ void World::PlacePlaces(Rng& rng) {
         Vec2 mid = (roads[ri].a + roads[ri].b) * 0.5f;
         Vec2 dir = Normalize(roads[ri].b - roads[ri].a), perp(-dir.y, dir.x);
         Vec2 hp = mid + perp * (rng.Chance(0.5f) ? 45.0f : -45.0f);
-        if (Length(hp - Vec2(townCenter.x, townCenter.z)) < 400) continue;
+        bool nearTown = false;
+        for (const Town& T : towns) if (Length(hp - Vec2(T.center.x, T.center.z)) < 330) nearTown = true;
+        if (nearTown) continue;
         if (fabsf(hp.x) > kPlayHalf - 200 || fabsf(hp.y) > kPlayHalf - 200) continue;
         float h = Height(hp.x, hp.y);
         if (h < kWaterLevel + 4) continue;
@@ -310,7 +437,7 @@ void World::PlaceVegetation(Rng& rng) {
     const float lim = kPlayHalf + 380;
     auto nearPlace = [&](float x, float z) {
         for (auto& p : places) {
-            float r = p.type == 0 ? 175.0f : (p.type == 2 ? 8.0f : 34.0f);
+            float r = p.type == 0 ? p.radius + 5.0f : (p.type == 2 ? 8.0f : 34.0f);
             if (fabsf(x - p.pos.x) < r && fabsf(z - p.pos.z) < r && Length(Vec2(x - p.pos.x, z - p.pos.z)) < r) return true;
         }
         return false;

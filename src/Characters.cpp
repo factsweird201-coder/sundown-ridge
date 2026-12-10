@@ -1350,7 +1350,8 @@ void Characters::DrawHuman(Renderer& r, const HumanPose& p, const Outfit& o, flo
             // hands on the reins, rising and falling with the gait
             float bounce = sinf(cyc * TAU * 2) * 0.06f * gallopRide;
             sx = -0.6f - gallopRide * 0.15f + bounce; el = -0.9f - gallopRide * 0.2f; sz = s * 0.15f;
-        } else if (p.wave > 0 && right) { sx = -2.6f * p.wave; el = -0.6f * p.wave + sinf(tGlobal * 12.0f) * 0.3f * p.wave; sz = 0.3f * p.wave; }
+        } else if (p.handsUp > 0.01f) { sx = -2.75f * p.handsUp; el = -1.25f * p.handsUp; sz = s * 0.4f * p.handsUp; }
+        else if (p.wave > 0 && right) { sx = -2.6f * p.wave; el = -0.6f * p.wave + sinf(tGlobal * 12.0f) * 0.3f * p.wave; sz = 0.3f * p.wave; }
         else if (p.sitting) { sx = -0.5f; el = -0.8f; }
         else {
             // walking: arms swing with the opposite leg, a beat behind, elbows bend as they come forward

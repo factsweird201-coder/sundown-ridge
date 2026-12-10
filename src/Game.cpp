@@ -31,7 +31,7 @@ Vec3 Game::TownPoint(float along, float side) const {
     p.y = g_world.Height(p.x, p.z);
     return p;
 }
-bool Game::InTown(const Vec3& p, float extra) const { return DistanceXZ(p, g_world.townCenter) < 175 + extra; }
+bool Game::InTown(const Vec3& p, float extra) const { return g_world.TownOf(p, extra) >= 0; }
 
 Vec3 Game::PlayerHead() const {
     if (pl.mounted) return horse.a.pose.pos + Vec3(0, 2.55f, 0);
@@ -200,6 +200,7 @@ bool Game::SaveGame() {
     fprintf(f, "record %d %d %d\n", pl.kills, pl.animalsHunted, pl.bountiesDone);
     fprintf(f, "time %d %.3f %.2f\n", env.day, env.timeOfDay, env.cloudCover);
     fprintf(f, "horse %.2f %.2f %.2f %.3f %.1f\n", horse.a.pose.pos.x, horse.a.pose.pos.y, horse.a.pose.pos.z, horse.a.pose.yaw, horse.stamina);
+    fprintf(f, "bond %d %.1f\n", horse.bond, horse.bondXP);
     fprintf(f, "places ");
     for (auto& pc : g_world.places) fputc(pc.discovered ? '1' : '0', f);
     fprintf(f, "\n");
@@ -236,6 +237,7 @@ bool Game::LoadGame() {
         else if (k == "record") sscanf(rest, "%d %d %d", &pl.kills, &pl.animalsHunted, &pl.bountiesDone);
         else if (k == "time") { sscanf(rest, "%d %f %f", &env.day, &env.timeOfDay, &env.cloudCover); env.cloudTarget = env.cloudCover; }
         else if (k == "horse") sscanf(rest, "%f %f %f %f %f", &horse.a.pose.pos.x, &horse.a.pose.pos.y, &horse.a.pose.pos.z, &horse.a.pose.yaw, &horse.stamina);
+        else if (k == "bond") { sscanf(rest, "%d %f", &horse.bond, &horse.bondXP); horse.bond = std::max(1, std::min(horse.bond, 4)); }
         else if (k == "places") {
             char bits[1024] = {};
             sscanf(rest, "%1023s", bits);
@@ -374,6 +376,9 @@ void Game::UpdatePlay(float dt, float realDt) {
     UpdateBirds(dt);
     UpdateSpawning(dt);
     UpdateInteractions();
+    UpdateTalk(dt);
+    UpdateEncounters(dt);
+    UpdateTownChatter(dt);
     StoryUpdate(dt, realDt);
     UpdateDiscovery(realDt);
     UpdateParticles(dt);
@@ -574,8 +579,8 @@ void Game::UpdateHorse(float dt) {
             target = std::max(target, 8.5f);
             if (DistanceXZ(a.pose.pos, waypoint) < 25) { hasWaypoint = false; cinematic = false; Notify("Arrived", "You've reached your waypoint.", 3); }
         }
-        if (horse.gallopBoost > 0.55f && horse.speed > 10) horse.stamina = std::max(0.0f, horse.stamina - dt * 7 * horse.gallopBoost);
-        else horse.stamina = std::min(100.0f, horse.stamina + dt * (horse.speed < 6 ? 7.0f : 2.5f));
+        if (horse.gallopBoost > 0.55f && horse.speed > 10) horse.stamina = std::max(0.0f, horse.stamina - dt * 7 * horse.gallopBoost * (1.15f - 0.13f * horse.bond));
+        else horse.stamina = std::min(100.0f, horse.stamina + dt * (horse.speed < 6 ? 7.0f : 2.5f) * (0.85f + 0.15f * horse.bond));
     } else {
         // riderless: come when called, otherwise graze
         float d = DistanceXZ(a.pose.pos, pl.pos);
@@ -1085,7 +1090,7 @@ void Game::UpdateInteractions() {
         }
         for (size_t i = 0; i < npcs.size(); i++) {
             const Npc& n = npcs[i];
-            if (n.state == NS_DEAD && !n.looted && n.role != ROLE_TOWN && n.role != ROLE_SHERIFF)
+            if (n.state == NS_DEAD && !n.looted)
                 offer(DistanceXZ(p, n.pose.pos) - 0.3f, 2.2f, 3, (int)i, "[E] Search the body");
         }
         static const char* names[] = {"horse", "deer", "bison", "wolf", "elk"};
@@ -1133,7 +1138,7 @@ void Game::UpdateInteractions() {
         pl.pelts[a.sp]++; pl.animalsHunted++;
         g_audio.Play3D(SFX_SKIN, a.pose.pos, 0.7f);
         static const char* names[] = {"Horse hide", "Deer pelt", "Bison hide", "Wolf pelt", "Elk pelt"};
-        Notify(names[a.sp], "Sell pelts at the general store in Harlow's Rest.", 3.5f);
+        Notify(names[a.sp], "Sell pelts at any general store.", 3.5f);
         break;
     }
     case 5:
@@ -1195,7 +1200,7 @@ void Game::BuildShopItems() {
     auto add = [&](const std::string& l, const std::string& d, int price, bool en, int id) { shopItems.push_back({l, d, price, en, id}); };
     switch (shopKind) {
     case SHOP_STORE: {
-        shopTitle = "Harlow's General Store"; shopSub = "Provisions, cartridges and fine firearms";
+        shopTitle = g_world.towns[g_world.NearestTown(pl.pos)].store; shopSub = "Provisions, cartridges and fine firearms";
         add("Revolver cartridges (12)", Format("You carry %d.", pl.revolverAmmo), 2, true, 1);
         add("Rifle cartridges (10)", pl.hasRifle ? Format("You carry %d.", pl.rifleAmmo) : "Requires a rifle.", 3, pl.hasRifle, 2);
         add("Health tonic", Format("Restores health and fills your health core. You carry %d.", pl.tonics), 4, true, 3);
@@ -1209,12 +1214,12 @@ void Game::BuildShopItems() {
         break;
     }
     case SHOP_SALOON:
-        shopTitle = "The Lucky Spur Saloon"; shopSub = "Whiskey, a hot meal and a little piano";
+        shopTitle = g_world.towns[g_world.NearestTown(pl.pos)].saloon; shopSub = "Whiskey, a hot meal and a little piano";
         add("Glass of whiskey", "Restores Steady Hand. Might make the room spin.", 1, true, 10);
         add("Hot meal", "Stew and cornbread. Fills your health and stamina cores.", 2, true, 11);
         break;
     case SHOP_HOTEL:
-        shopTitle = "Grand Frontier Hotel"; shopSub = "Clean sheets. Mostly.";
+        shopTitle = g_world.towns[g_world.NearestTown(pl.pos)].hotel; shopSub = "Clean sheets. Mostly.";
         add("Rent a room - sleep until morning", "Restores everything and saves your game.", 2, true, 20);
         add("Rent a room - sleep until evening", "Wake for the golden hour. Saves your game.", 2, true, 21);
         add("Hot bath", "Feel like a new man.", 1, true, 22);
@@ -1231,9 +1236,17 @@ void Game::BuildShopItems() {
         }
         break;
     case SHOP_STABLE:
-        shopTitle = "Harlow's Livery"; shopSub = "Care for " + horse.name;
+        shopTitle = g_world.towns[g_world.NearestTown(pl.pos)].name + " Livery"; shopSub = "Care for " + horse.name;
         add("Brush and feed " + horse.name, "Restores your horse's stamina fully.", 1, true, 40);
         add("Horse reviver", Format("You carry %d.", pl.horseTonics), 3, true, 41);
+        {
+            int here = g_world.NearestTown(pl.pos);
+            for (size_t t = 0; t < g_world.towns.size(); t++) {
+                if ((int)t == here) continue;
+                float d = DistanceXZ(pl.pos, g_world.towns[t].center);
+                add("Stagecoach to " + g_world.towns[t].name, Format("About %.0f miles. %s rides along behind.", d / 1609.0f, horse.name.c_str()), 3 + (int)(d / 450), true, 100 + (int)t);
+            }
+        }
         break;
     }
     add("Leave", "", 0, true, 99);
@@ -1270,7 +1283,11 @@ void Game::ShopBuy(int id) {
     case 40: if (pay(1)) { horse.stamina = 100; shopMessage = horse.name + " nickers happily."; g_audio.Play(SFX_SNORT, 0.6f); } break;
     case 99: screen = SCR_NONE; g_audio.Play(SFX_DOOR, 0.5f); break;
     default:
-        if (id >= 30 && id < 50) {
+        if (id >= 100 && id < 100 + (int)g_world.towns.size()) {
+            int t = id - 100;
+            int price = 3 + (int)(DistanceXZ(pl.pos, g_world.towns[t].center) / 450);
+            if (pay(price)) { TakeStagecoach(t); return; }
+        } else if (id >= 30 && id < 50) {
             int b = id - 30;
             if (activeBounty >= 0 && bounties[activeBounty].status == 1) bounties[activeBounty].status = 0;
             bounties[b].status = 1; activeBounty = b;
