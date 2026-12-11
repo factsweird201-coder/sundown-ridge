@@ -240,6 +240,142 @@ def weather_skin(px):
     return out
 
 
+def raster_attrs(UV, tris, A, res):
+    """Interpolate per-vertex attributes A (n, k) over the uv layout into a (res, res, k) map; also returns coverage."""
+    k = A.shape[1]
+    out = np.zeros((res, res, k), dtype=np.float32)
+    cov = np.zeros((res, res), dtype=bool)
+    U = UV[:, 0] * res - 0.5
+    V = (1 - UV[:, 1]) * res - 0.5
+    for a, b, c in tris:
+        xa, ya, xb, yb, xc, yc = U[a], V[a], U[b], V[b], U[c], V[c]
+        x0, x1 = int(max(0, math.floor(min(xa, xb, xc)))), int(min(res - 1, math.ceil(max(xa, xb, xc))))
+        y0, y1 = int(max(0, math.floor(min(ya, yb, yc)))), int(min(res - 1, math.ceil(max(ya, yb, yc))))
+        if x1 < x0 or y1 < y0:
+            continue
+        det = (yb - yc) * (xa - xc) + (xc - xb) * (ya - yc)
+        if abs(det) < 1e-9:
+            continue
+        gx, gy = np.meshgrid(np.arange(x0, x1 + 1), np.arange(y0, y1 + 1))
+        l1 = ((yb - yc) * (gx - xc) + (xc - xb) * (gy - yc)) / det
+        l2 = ((yc - ya) * (gx - xc) + (xa - xc) * (gy - yc)) / det
+        l3 = 1 - l1 - l2
+        ins = (l1 >= -0.03) & (l2 >= -0.03) & (l3 >= -0.03)
+        if not ins.any():
+            continue
+        val = l1[..., None] * A[a] + l2[..., None] * A[b] + l3[..., None] * A[c]
+        out[y0:y1 + 1, x0:x1 + 1][ins] = val[ins]
+        cov[y0:y1 + 1, x0:x1 + 1][ins] = True
+    for _ in range(4):                    # bleed past island edges so mips don't pull in the background
+        grow = ~cov
+        for sh in ((1, 0), (-1, 0), (1, 1), (-1, 1)):
+            src = np.roll(out, sh[0], axis=sh[1]); sc = np.roll(cov, sh[0], axis=sh[1])
+            m = grow & sc
+            out[m] = src[m]; cov = cov | m; grow = ~cov
+    return out, cov
+
+
+def garment_maps(Pg, UV, tris, vsrc, polys_edges, armW, waist, hip, res=1024):
+    """Tailoring detail for the coat from its own geometry, in its uv space: distance to the garment's true edges
+    (front opening, hem, cuffs, neckline: bound and stitched), distance to seams (waist seam, armhole: where the
+    jacket and waistcoat are cut, so on those they read as finished edges), and a row of buttons down the front."""
+    from mathutils.kdtree import KDTree
+    from collections import Counter
+    cnt = Counter(polys_edges)
+    bverts = {v for e, c in cnt.items() if c == 1 for v in e}
+    isb0 = np.array([vs in bverts for vs in vsrc])
+    # the asset is split along its uv seams: an open edge with a twin vertex sitting on it is a sewn seam, not an edge
+    bi = np.nonzero(isb0)[0]
+    twin = np.zeros(len(Pg), dtype=bool)
+    if len(bi):
+        kd0 = KDTree(len(bi))
+        for i, j in enumerate(bi):
+            kd0.insert(Pg[j], i)
+        kd0.balance()
+        for j in bi:
+            for (co_, ii, dd) in kd0.find_n(Pg[j], 3):
+                if bi[ii] != j and vsrc[bi[ii]] != vsrc[j] and dd < 4e-4:
+                    twin[j] = True
+    isb = isb0 & ~twin
+    def nearest(mask):
+        idx = np.nonzero(mask)[0]
+        if len(idx) == 0:
+            return np.full(len(Pg), 1.0, dtype=np.float32)
+        kd = KDTree(len(idx))
+        for i, j in enumerate(idx):
+            kd.insert(Pg[j], i)
+        kd.balance()
+        return np.array([kd.find(p)[2] for p in Pg], dtype=np.float32)
+    dEdge = nearest(isb)
+    torso = armW < 0.25
+    hole = (armW > 0.18) & (armW < 0.32) & (Pg[:, 1] > waist)
+    dSeam = np.minimum(nearest(hole), nearest(twin))
+    A = np.column_stack([Pg, dEdge, dSeam, armW]).astype(np.float32)
+    M, cov = raster_attrs(UV, tris, A, res)
+    # waist and hip seams from the interpolated height itself (per-vertex distances interpolate into a V)
+    yy, aw = M[..., 1], M[..., 5]
+    lines = np.abs(yy - waist)
+    M[..., 4] = np.minimum(M[..., 4], np.where(aw < 0.25, lines, 1.0))
+    # buttons: down the wearer's right front edge, from just above the waist to the chest
+    front = isb & (Pg[:, 0] > 0.015) & (Pg[:, 2] > 0.04) & torso & (Pg[:, 1] > waist) & (Pg[:, 1] < waist + 0.42)
+    centres = []
+    if front.any():
+        fp = Pg[front]
+        for y in np.arange(waist + 0.05, waist + 0.40, 0.072):
+            j = np.argmin(np.abs(fp[:, 1] - y) + np.abs(fp[:, 0]) * 0.2)
+            c = fp[j] + np.array([0.022, 0, -0.004])
+            centres.append(c)
+    P = M[..., :3]
+    btn = np.zeros((res, res), dtype=np.float32)
+    rad = 0.0075
+    for c in centres:
+        d = np.linalg.norm(P - c, axis=2)
+        btn = np.maximum(btn, np.clip((rad - d) / rad, 0, 1))
+    return {"edge": M[..., 3], "seam": M[..., 4], "pos": P, "btn": btn, "cov": cov, "n": len(centres)}
+
+
+def tailor_albedo(px, G):
+    res = G["edge"].shape[0]
+    if px.shape[0] != res:
+        px = resample_pow2(px, res)
+    if px.shape[0] != res or px.shape[1] != res:
+        return px
+    e, sm_, P, b = G["edge"], G["seam"], G["pos"], G["btn"]
+    dash = (np.mod((P[..., 0] + P[..., 1] * 1.3 + P[..., 2] * 0.7) * 260.0, 1.0) < 0.62).astype(np.float32)
+    lum = np.ones((res, res), dtype=np.float32)
+    lum *= np.where(e < 0.013, 0.8, 1.0)                                         # bound edge
+    lum *= 1 + 0.28 * dash * (np.abs(e - 0.0095) < 0.0011)                         # its stitching
+    lum *= np.where(sm_ < 0.0016, 0.62, 1.0)                                       # seam line
+    lum *= 1 + 0.22 * dash * (np.abs(sm_ - 0.0048) < 0.001)                         # topstitch beside it
+    out = px.copy()
+    out[..., :3] *= lum[..., None]
+    rim = (b > 0) & (b < 0.3)
+    out[..., :3] = np.where((b > 0)[..., None], np.where(rim[..., None], 0.32, 0.16), out[..., :3])   # dark horn buttons
+    return out
+
+
+def tailor_normal(px, G):
+    res = G["edge"].shape[0]
+    if px.shape[0] != res:
+        px = resample_pow2(px, res)
+    if px.shape[0] != res or px.shape[1] != res:
+        return px
+    out = px.copy()
+    def tilt(field, w, k):
+        gr, gc = np.gradient(field)
+        n = np.sqrt(gr * gr + gc * gc) + 1e-9
+        out[..., 0] += np.where(w, gc / n * k, 0)
+        out[..., 1] += np.where(w, -gr / n * k, 0)
+    e, sm_, b = G["edge"], G["seam"], G["btn"]
+    tilt(e, (e > 0.008) & (e < 0.0135), 0.16)                                     # the binding's rolled fold
+    tilt(sm_, sm_ < 0.0022, -0.22)                                                 # seam groove
+    gr, gc = np.gradient(b)
+    out[..., 0] += np.clip(-gc * 4, -0.3, 0.3)                                     # button domes
+    out[..., 1] += np.clip(gr * 4, -0.3, 0.3)
+    out[..., :2] = np.clip(out[..., :2], 0, 1)
+    return out
+
+
 def thin_brows(px):
     """MakeHuman brows are drawn as solid bars: let the alpha test keep only the denser hairs."""
     out = px.copy()
@@ -534,8 +670,20 @@ def export(name, v):
                 continue
             coat = slot_of(o, kind, v) == 7
             brows = (ObjectService.get_object_type(o) or "").lower() == "eyebrows"
-            ta = add_tex(diff, 0, size, alpha, broadcloth_albedo if coat else (thin_brows if brows else None))
-            tb = add_tex(nrm, 1, min(size, 1024), False, broadcloth_normal if coat else None)
+            post_a, post_n = (thin_brows if brows else None), None
+            if coat:
+                arms = [bidx[b] for b in bidx if b.startswith(("upperarm", "lowerarm", "hand", "thumb", "index", "middle", "ring", "pinky"))]
+                armW_ = np.where(np.isin(J[vi], arms), W[vi], 0).sum(1)
+                pelvis_y = bone_rec[bidx["pelvis"]][2][1]
+                Pg_ = np.column_stack([-P[:, 0], P[:, 2], -P[:, 1]])
+                pe = [ek for poly in me.polygons for ek in poly.edge_keys]
+                G_ = garment_maps(Pg_, UV, inv[tl].reshape(-1, 3), vi, pe, armW_, pelvis_y + 0.03, pelvis_y - 0.13)
+                print(f"  coat tailoring: {G_['n']} buttons")
+                def coat_albedo(px, G=G_): return tailor_albedo(broadcloth_albedo(px), G)
+                def coat_normal(px, G=G_): return tailor_normal(broadcloth_normal(px), G)
+                post_a, post_n = coat_albedo, coat_normal
+            ta = add_tex(diff, 0, size, alpha, post_a)
+            tb = add_tex(nrm, 1, min(size, 1024), False, post_n)
             rough = {K_SKIN: 0.48, K_EYE: 0.08, K_HAIR: 0.5, K_CLOTH: 0.86, K_LEATHER: 0.55, K_TEETH: 0.3}[kind]
             flags = ((1 | 2) if alpha else 0) | (slot_of(o, kind, v) << 8) | (uvq << 24)
             if coat:
