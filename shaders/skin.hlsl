@@ -31,6 +31,7 @@ struct SkinVOut
     float4 mat : TEXCOORD4;
     float4 tint : TEXCOORD5;
     float3 lpos : TEXCOORD6;    // bind-pose position (stable procedural detail)
+    float2 fab : TEXCOORD7;     // x woven-fabric code, y metres per uv unit
 };
 
 void Skin(SkinVIn v, out float3 p, out float3 n, out float3 t)
@@ -61,6 +62,7 @@ SkinVOut SkinVS(SkinVIn v)
     o.mat = v.mat;
     o.tint = v.tint;
     o.lpos = v.pos;
+    o.fab = v.extra.yz;
     o.pos = mul(float4(p, 1), viewProj);
     return o;
 }
@@ -83,8 +85,130 @@ void SkinShadowPS(SkinSOut i)
 
 float SkinNoise(float3 p) { return tNoise.Sample(sWrap, p.xy * 0.37 + p.z * 0.61).r * 0.5 + tNoise.Sample(sWrap, p.zy * 0.41 - p.x * 0.53).g * 0.5; }
 
+// ---- woven fabric, drawn at true thread size in the garment's own uv space (uvm: metres); every detail fades out
+// before it shrinks below a pixel (px: metres per pixel). Codes: 10 cotton shirt, 11 plaid flannel, 12 wool shirt;
+// 20 wool trousers, 21 denim, 22 striped cassimere; 30 waxed-canvas duster, 31 leather jacket, 32 wool coat, 33 waistcoat.
+float FabFade(float size, float px) { return saturate((size - px) / (size * 0.75)); }
+// ribs along dir with pitch p: returns the height (0..1) and adds its slope to g (uv space, per unit of tilt)
+float Rib(float2 uvm, float2 dir, float p, float amp, inout float2 g)
+{
+    float ph = dot(uvm, dir) * (6.2831853 / p);
+    g += dir * cos(ph) * amp;
+    return sin(ph) * 0.5 + 0.5;
+}
+void Fabric(inout Surf s, float code, float2 uvm, float px, float3 T, float3 B, float3 lp)
+{
+    float fam = floor(code / 10 + 0.01), typ = round(code - fam * 10);
+    float2 g = 0;
+    float n1 = SkinNoise(lp * 300.0), n2 = SkinNoise(lp * 35.0 + 4.4);
+    if (fam < 1.5)                                                   // ---- shirts
+    {
+        if (typ < 0.5)                                               // cotton/linen: plain weave, slubby
+        {
+            float p = 0.0009, f = FabFade(p, px);
+            float h = Rib(uvm, float2(1, 0), p, 0.16 * f, g) * Rib(uvm, float2(0, 1), p, 0.16 * f, g);
+            s.albedo *= 1 + (h - 0.5) * 0.08 * f + (n1 - 0.5) * 0.06;
+            s.rough = 0.88; s.sheen = 0.35;
+        }
+        else if (typ < 1.5)                                          // plaid flannel: dark bands both ways, a cream thread line, brushed nap
+        {
+            float rep = 0.066;
+            float2 q = frac(uvm / rep);
+            float soft = max(px / rep * 1.5, 0.012);
+            float2 band = smoothstep(0.0, soft, q) * (1 - smoothstep(0.34, 0.34 + soft, q));
+            float2 pin = 1 - smoothstep(0.0, max(px / rep * 1.5, 0.008), abs(q - 0.67) - 0.006);
+            float2 mid = smoothstep(0.0, soft, abs(q - 0.17) - 0.05) ;
+            float3 c = s.albedo * lerp(1.0, 0.5, band.x) * lerp(1.0, 0.5, band.y);
+            c *= lerp(1.0, 1.25, (1 - mid.x) * band.x * 0.6) * lerp(1.0, 1.25, (1 - mid.y) * band.y * 0.6);
+            float3 accent = lerp(s.albedo * 2.4 + 0.02, float3(0.42, 0.36, 0.26), 0.35);   // a lighter thread of the same cloth
+            c = lerp(c, accent, saturate(max(pin.x, pin.y)) * 0.32);
+            s.albedo = c * (0.95 + 0.1 * n1);
+            float p = 0.0012, f = FabFade(p, px);
+            Rib(uvm, normalize(float2(1, 1)), p, 0.12 * f, g);
+            s.rough = 0.95; s.sheen = 0.75;
+        }
+        else                                                          // wool: twill, heathered fibres
+        {
+            float p = 0.0014, f = FabFade(p, px);
+            Rib(uvm, normalize(float2(1, 1)), p, 0.18 * f, g);
+            s.albedo *= 0.9 + 0.2 * n1;
+            s.rough = 0.93; s.sheen = 0.6;
+        }
+    }
+    else if (fam < 2.5)                                              // ---- trousers
+    {
+        if (typ > 0.5 && typ < 1.5)                                  // denim: steep twill, white weft showing, slubs, worn knees
+        {
+            float p = 0.0019, f = FabFade(p, px);
+            float h = Rib(uvm, normalize(float2(1, 2.2)), p, 0.3 * f, g);
+            float slub = SkinNoise(float3(uvm.x * 60.0, uvm.y * 1400.0, 0.3));
+            s.albedo *= 1 + ((h - 0.5) * 0.3 + (slub - 0.5) * 0.18) * f;
+            float knee = exp(-pow((lp.y - 0.5) / 0.08, 2)) * saturate(lp.z * 18.0) + 0.5 * exp(-pow((lp.y - 0.78) / 0.1, 2)) * saturate(lp.z * 14.0);
+            float wear = saturate(knee * (0.4 + 0.8 * n2));
+            s.albedo = lerp(s.albedo, Luma(s.albedo).xxx * 1.6 + 0.03, wear * 0.4);
+            s.rough = 0.9; s.sheen = 0.2;
+        }
+        else                                                          // wool trousers (striped cassimere: fine lines down the leg)
+        {
+            float p = 0.0011, f = FabFade(p, px);
+            Rib(uvm, normalize(float2(1, 1)), p, 0.15 * f, g);
+            s.albedo *= 0.92 + 0.16 * n1;
+            if (typ > 1.5)
+            {
+                float rep = 0.011, w = max(px * 1.2, 0.0006);
+                float thin = 1 - smoothstep(0.0, w, abs(frac(uvm.x / rep) - 0.5) * rep - 0.0004);
+                float wide = 1 - smoothstep(0.0, max(px * 1.2, 0.001), abs(frac(uvm.x / (rep * 4)) - 0.5) * rep * 4 - 0.0012);
+                float vis = saturate(rep / max(px, 1e-5) * 0.25);
+                s.albedo = lerp(s.albedo, s.albedo * 1.9 + 0.035, saturate(max(thin * 0.55, wide * 0.3)) * vis);
+            }
+            s.rough = 0.88; s.sheen = 0.45;
+        }
+    }
+    else                                                              // ---- coats
+    {
+        if (typ < 0.5)                                               // waxed canvas: coarse plain weave, waxy patches and creases
+        {
+            float p = 0.0016, f = FabFade(p, px);
+            float h = Rib(uvm, float2(1, 0), p, 0.26 * f, g) * Rib(uvm, float2(0, 1), p * 1.1, 0.26 * f, g);
+            float wax = smoothstep(0.35, 0.75, n2);
+            s.albedo *= (1 + (h - 0.5) * 0.12 * f) * lerp(1.0, 0.8, wax);
+            s.rough = lerp(0.82, 0.5, wax); s.sheen = 0.15; s.f0 = 0.035;
+        }
+        else if (typ < 1.5)                                          // leather jacket: pebbled grain, darker oiled patches, scuffed lighter
+        {
+            float grain = SkinNoise(lp * 520.0), cell = SkinNoise(lp * 140.0 + 1.3);
+            float scuff = smoothstep(0.62, 0.85, SkinNoise(lp * 22.0 + 7.1));
+            s.albedo *= (0.85 + 0.25 * cell) * (0.95 + 0.1 * grain);
+            s.albedo = lerp(s.albedo, Luma(s.albedo).xxx * 1.5 + 0.04, scuff * 0.35);
+            g += float2(grain - 0.5, cell - 0.5) * 0.25;
+            s.rough = lerp(0.42, 0.7, saturate(n2 + scuff * 0.5)); s.sheen = 0; s.f0 = 0.04; s.wrap = 0.05;
+        }
+        else if (typ < 2.5)                                          // wool coat: heavy twill, felted, heathered
+        {
+            float p = 0.0022, f = FabFade(p, px);
+            Rib(uvm, normalize(float2(1, -1)), p, 0.13 * f, g);
+            s.albedo *= 0.88 + 0.24 * n1;
+            s.rough = 0.95; s.sheen = 0.7;
+        }
+        else                                                          // waistcoat: woven diamond figure, satin-bright on the motif
+        {
+            float rep = 0.012;
+            float2 q = abs(frac(uvm / rep) - 0.5);
+            float d = q.x + q.y;
+            float vis = saturate(rep / max(px, 1e-5) * 0.2);
+            float motif = (1 - smoothstep(0.26, 0.26 + max(px / rep * 2.0, 0.03), d)) * vis;
+            s.albedo *= 1 + motif * 0.22 + (n1 - 0.5) * 0.06;
+            float p = 0.0008, f = FabFade(p, px);
+            Rib(uvm, normalize(float2(1, 1)), p, 0.1 * f, g);
+            s.rough = lerp(0.8, 0.42, motif); s.sheen = lerp(0.3, 0.9, motif); s.f0 = 0.03;
+        }
+    }
+    s.N = normalize(s.N - (T * g.x + B * g.y));
+}
+
 float4 SkinPS(SkinVOut i, bool front : SV_IsFrontFace) : SV_Target
 {
+    float2 fwUV = fwidth(i.uv);             // before any discard or branch (derivatives need uniform flow)
     float kind = i.mat.x;
     float flags = i.mat.w;
     float4 ta = tModA.Sample(sWrap, i.uv);
@@ -110,9 +234,11 @@ float4 SkinPS(SkinVOut i, bool front : SV_IsFrontFace) : SV_Target
     }
     Surf s = MakeSurf(albedo, N);
     s.rough = i.mat.y;
+    float hairMask = 0;                     // skin maps carry where a beard grows in alpha
     if (fmod(floor(flags / 4.0), 2.0) >= 1.0)
     {
         float4 tb = tModB.Sample(sWrap, i.uv);
+        hairMask = tb.a;
         float3 tn = float3(tb.xy * 2 - 1, 0);
         tn.z = sqrt(saturate(1 - dot(tn.xy, tn.xy)));
         s.N = normalize(T * tn.x + B * tn.y + N * tn.z);
@@ -129,6 +255,22 @@ float4 SkinPS(SkinVOut i, bool front : SV_IsFrontFace) : SV_Target
         s.f0 = 0.028;
         s.wrap = float3(0.34, 0.18, 0.12);
         s.N = normalize(s.N + (T * (SkinNoise(lp * 1400.0) - 0.5) + B * (SkinNoise(lp * 1400.0 + 7.7) - 0.5)) * 0.08);
+        // stubble / short beard: tint.rgb = hair colour, -tint.a = stubble (0..1) + 1 for a grown-out beard
+        float grow = max(-i.tint.a, 0.0);
+        if (grow > 0.001 && kind < 0.5)
+        {
+            float amt = saturate(grow), beard = saturate(grow - 1.0);
+            float edge = SkinNoise(lp * 160.0) - 0.5;                  // ragged growth line, not an airbrushed edge
+            float m = smoothstep(0.2, 0.75, hairMask + edge * (0.45 - 0.2 * beard));
+            float grain = SkinNoise(lp * 2200.0);                       // individual hairs
+            float clump = SkinNoise(lp * 380.0 + 5.3);
+            float h = m * saturate(amt * (0.35 + 0.75 * grain) + beard * (0.55 + 0.45 * clump));
+            float3 hc = i.tint.rgb;
+            s.albedo = lerp(s.albedo, s.albedo * 0.45 + hc * 0.7, saturate(h * (0.75 + 0.25 * beard)));
+            s.rough = lerp(s.rough, 0.72, h);
+            s.wrap *= 1 - 0.65 * h;                                     // hair doesn't glow like skin
+            s.N = normalize(s.N + (T * (grain - 0.5) + B * (clump - 0.5)) * 0.35 * beard * m);
+        }
     }
     else if (kind < 1.5)                    // eyes: wet cornea
     {
@@ -146,11 +288,19 @@ float4 SkinPS(SkinVOut i, bool front : SV_IsFrontFace) : SV_Target
         float k1 = pow(sqrt(saturate(1 - th * th)), 80.0);
         extra = sunColor.rgb * CloudShadow(P) * SunShadow(P, N) * saturate(dot(N, sunDir.xyz) + 0.25) * (k1 * 0.05 + k1 * 0.15 * s.albedo);
     }
-    else if (kind < 3.5)                    // cloth: soft sheen and fibre breakup
+    else if (kind < 3.5)                    // cloth: woven detail, soft sheen, trail dust up from the ground, wear and grime
     {
+        if (i.fab.x > 0.5) Fabric(s, i.fab.x, i.uv * i.fab.y, max(fwUV.x, fwUV.y) * i.fab.y, T, B, lp);
         float f = SkinNoise(lp * 700.0);
-        s.albedo *= 0.92 + 0.16 * f;
-        s.sheen = 0.5; s.wrap = 0.12;
+        float stain = SkinNoise(lp * 9.0 + 2.3), mott = SkinNoise(lp * 40.0 + 0.7);
+        s.albedo *= (0.92 + 0.16 * f) * (0.86 + 0.24 * stain);
+        float dust = saturate((0.62 - lp.y) / 0.5) * (0.45 + 0.55 * mott);              // hems, cuffs and lower legs
+        dust += 0.25 * saturate(N.y) * mott;                                            // settles on shoulders and folds
+        s.albedo = lerp(s.albedo, float3(0.36, 0.31, 0.25) * (0.8 + 0.3 * f), saturate(dust) * 0.42);
+        s.albedo = lerp(s.albedo, Luma(s.albedo).xxx, 0.12 + 0.18 * stain);             // sun-faded
+        if (i.fab.x > 0.5) { s.rough = lerp(s.rough, 0.95, saturate(dust)); s.sheen *= 1 - saturate(dust); }
+        else { s.rough = lerp(0.8, 0.95, saturate(dust)); s.sheen = 0.5 * (1 - saturate(dust)); }
+        if (i.fab.x < 30.5 || i.fab.x > 31.5) s.wrap = 0.12;
     }
     else if (kind < 4.5)                    // leather boots: scuffs, dust on the toes and soles
     {

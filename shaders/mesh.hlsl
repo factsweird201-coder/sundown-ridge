@@ -358,10 +358,11 @@ float4 MeshPS(VOut i, bool front : SV_IsFrontFace) : SV_Target
         float n = TriNoise(lp * 9.0, ln);
         float cr = TriNoise(lp * 35.0 + 3.1, ln);
         float curv = saturate(length(fwidth(N)) / max(length(fwidth(P)), 1e-4) * 0.02);
-        s.albedo *= 0.8 + 0.35 * n;
-        s.albedo = lerp(s.albedo, s.albedo * 1.6 + 0.03, curv * 0.5);
-        s.N = BumpN(N, P, (cr - 0.5) * 0.0025 + (n - 0.5) * 0.004);
-        s.rough = 0.45 + 0.3 * n; s.wrap = 0.05;
+        float grain = TriNoise(lp * 160.0 + 0.7, ln);
+        s.albedo *= (0.84 + 0.26 * n) * (0.94 + 0.12 * grain);
+        s.albedo = lerp(s.albedo, s.albedo * 1.45 + 0.015, curv * 0.22);           // edges rubbed lighter, but only a little
+        s.N = BumpN(N, P, (cr - 0.5) * 0.0018 + (n - 0.5) * 0.002 + (grain - 0.5) * 0.0004);
+        s.rough = 0.4 + 0.3 * n; s.wrap = 0.05; s.f0 = 0.04;
     }
     else if (mid == 10)                    // hair & beard: strand coverage, Kajiya-Kay highlights
     {
@@ -390,17 +391,17 @@ float4 MeshPS(VOut i, bool front : SV_IsFrontFace) : SV_Target
     }
     else if (mid == 11)                    // felt hat: fuzz, dust on top, sweat stain above the band, worn brim edge
     {
-        float fz = TriNoise(lp * 28.0, ln);
+        float fz = TriNoise(lp * 110.0, ln);
         float mot = TriNoise(lp * 6.0 + 1.7, ln);
         float rr = length(lp.xz);
-        s.albedo *= 0.82 + 0.3 * fz;
+        s.albedo *= 0.93 + 0.12 * fz;
         float dust = saturate(N.y) * (0.35 + 0.5 * mot);
         s.albedo = lerp(s.albedo, float3(0.36, 0.32, 0.27) * 0.55, dust * 0.35);
         float stain = Gs(lp.y - 0.045, 0.022) * saturate((0.125 - rr) * 40) * (0.5 + mot);
         s.albedo *= 1 - 0.35 * saturate(stain);
         float edgeW = smoothstep(0.17, 0.215, rr) * saturate(0.01 - lp.y * 0.0 + 1);
         s.albedo = lerp(s.albedo, Luma(s.albedo).xxx * 1.5 + 0.02, edgeW * 0.35 * (0.4 + mot));
-        s.N = BumpN(N, P, (fz - 0.5) * 0.0012 + (mot - 0.5) * 0.004);
+        s.N = BumpN(N, P, (fz - 0.5) * 0.0004 + (mot - 0.5) * 0.0012);
         s.rough = 0.92; s.sheen = 0.8; s.wrap = 0.15;
     }
     else if (mid == 12)                    // sheepskin fur

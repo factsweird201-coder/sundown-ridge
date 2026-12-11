@@ -25,6 +25,9 @@ ONLY = set(argv[1:])
 
 # material kinds understood by the game shader
 K_SKIN, K_EYE, K_HAIR, K_CLOTH, K_LEATHER, K_TEETH = 0, 1, 2, 3, 4, 5
+# every character also wears a long coat (the knitted cardigan asset, re-textured as broadcloth): its own slot (7),
+# dyed to the outfit's coat colour and hidden by the game when the outfit has none
+COAT = "mindfront_cardigan_long_open_front.mhclo"
 
 
 def age(years):  # MakeHuman: 0 -> 1 yr, 0.1875 -> 11, 0.5 -> 25, 1 -> 90
@@ -32,10 +35,10 @@ def age(years):  # MakeHuman: 0 -> 1 yr, 0.1875 -> 11, 0.5 -> 25, 1 -> 90
 
 
 VARIANTS = {
-    "drifter": dict(skin="jartur69_middleage_slavic_male_with_genitals_and_beard.mhmat", age=38, muscle=0.68, weight=0.52,
+    "drifter": dict(skin="jartur69_middleage_slavic_male_with_genitals_and_beard.mhmat", age=42, muscle=0.68, weight=0.52,
                     height=0.5, race=(0.0, 1.0, 0.0), hair="short02.mhclo", brows="eyebrow009.mhclo", eyes="brown",
                     clothes=["elvs_male_shirt_untucked_bd1.mhclo", "elvs_male_trouser.mhclo", "punkduck_riding_boots.mhclo"]),
-    "townsman": dict(skin="middleage_caucasian_male.mhmat", age=46, muscle=0.5, weight=0.6, height=0.44, race=(0.0, 1.0, 0.0),
+    "townsman": dict(skin="middleage_caucasian_male.mhmat", age=50, muscle=0.5, weight=0.6, height=0.44, race=(0.0, 1.0, 0.0),
                      hair="short03.mhclo", brows="eyebrow001.mhclo", eyes="bluegreen",
                      clothes=["elvs_male_shirt_tie_tucked1.mhclo", "mindfront_male_trousers_1.mhclo", "mindfront_shoes_biker_boots_male.mhclo"]),
     "elder": dict(skin="old_caucasian_male.mhmat", age=66, muscle=0.42, weight=0.5, height=0.4, race=(0.0, 1.0, 0.0),
@@ -44,10 +47,37 @@ VARIANTS = {
     "rancher": dict(skin="mindfront_skin_male_african_middleage.mhmat", age=40, muscle=0.66, weight=0.55, height=0.5,
                     race=(1.0, 0.0, 0.0), hair="short01.mhclo", brows="eyebrow010.mhclo", eyes="brown",
                     clothes=["elvs_male_shirt_untucked_bd1.mhclo", "punkduck_male_classic_jeans.mhclo", "punkduck_riding_boots.mhclo"]),
-    "outlaw": dict(skin="toigo_light_skin_male_bronze.mhmat", age=30, muscle=0.62, weight=0.45, height=0.47, race=(0.0, 0.7, 0.3),
+    "outlaw": dict(skin="toigo_light_skin_male_bronze.mhmat", age=34, muscle=0.62, weight=0.45, height=0.47, race=(0.0, 0.7, 0.3),
                    hair="short02.mhclo", brows="eyebrow002.mhclo", eyes="brownlight",
                    clothes=["elvs_male_shirt_untucked_bd1.mhclo", "punkduck_male_classic_jeans.mhclo", "punkduck_medieval_boots.mhclo"]),
 }
+
+# Weathered frontier faces: a shared set of MakeHuman targets (square jaw, high cheekbones over lean cheeks, a low heavy brow,
+# narrowed eyes, thin lips, nose with a hump, thick neck), scaled per character by "rug", plus per-character extras.
+RUGGED = {"head-square": 0.35, "head-age-incr": 0.25, "chin-width-incr": 0.3, "chin-prominent-incr": 0.25, "chin-bones-incr": 0.3,
+          "l-cheek-bones-incr": 0.4, "r-cheek-bones-incr": 0.4, "l-cheek-volume-decr": 0.45, "r-cheek-volume-decr": 0.45,
+          "l-cheek-inner-decr": 0.3, "r-cheek-inner-decr": 0.3, "forehead-temple-decr": 0.3,
+          "eyebrows-trans-down": 0.35, "eyebrows-trans-forward": 0.4, "eyebrows-angle-down": 0.2,
+          "l-eye-height2-decr": 0.25, "r-eye-height2-decr": 0.25, "l-eye-bag-incr": 0.25, "r-eye-bag-incr": 0.25,
+          "nose-hump-incr": 0.3, "nose-scale-vert-incr": 0.15, "mouth-upperlip-volume-decr": 0.35, "mouth-lowerlip-volume-decr": 0.25,
+          "mouth-laugh-lines-out": 0.4, "neck-scale-horiz-incr": 0.25}
+FACES = {
+    "drifter": (1.1, {"chin-prominent-incr": 0.45, "l-cheek-volume-decr": 0.6, "r-cheek-volume-decr": 0.6, "nose-hump-incr": 0.4}),
+    "townsman": (0.55, {"head-fat-incr": 0.25, "neck-double-incr": 0.25, "nose-volume-incr": 0.3, "mouth-angles-down": 0.2}),
+    "elder": (0.85, {"l-eye-bag-incr": 0.65, "r-eye-bag-incr": 0.65, "mouth-angles-down": 0.4, "nose-scale-vert-incr": 0.35,
+                     "head-age-incr": 0.6, "l-cheek-volume-decr": 0.65, "r-cheek-volume-decr": 0.65}),
+    "rancher": (1.0, {"chin-width-incr": 0.45, "neck-scale-horiz-incr": 0.4, "nose-width2-incr": 0.3}),
+    "outlaw": (1.15, {"nose-hump-incr": 0.6, "nose-trans-in": 0.15, "chin-cleft-incr": 0.4, "eyebrows-angle-down": 0.45,
+                      "l-eye-height2-decr": 0.4, "r-eye-height2-decr": 0.4}),
+}
+
+
+def face_targets(name):
+    rug, extra = FACES.get(name, (1.0, {}))
+    t = {k: v * rug for k, v in RUGGED.items()}
+    t.update(extra)
+    return [{"target": k, "value": float(min(v, 1.0))} for k, v in t.items()]
+
 
 DATA = os.path.expanduser("~/Library/Application Support/Blender/4.5/extensions/.user/user_default/mpfb/data")
 
@@ -61,8 +91,9 @@ def clear_scene():
                 coll.remove(d)
 
 
-def build(v):
+def build(v, name=""):
     info = HumanService._create_default_human_info_dict()
+    info["targets"] = face_targets(name)
     af, ca, asn = v["race"]
     info["phenotype"].update(gender=1.0, age=age(v["age"]), muscle=v["muscle"], weight=v["weight"], height=v["height"],
                              proportions=0.62, race={"african": af, "caucasian": ca, "asian": asn})
@@ -71,7 +102,7 @@ def build(v):
     info["eyebrows"] = v["brows"]
     info["eyelashes"] = "eyelashes01.mhclo"
     info["hair"] = v["hair"]
-    info["clothes"] = list(v["clothes"])
+    info["clothes"] = list(v["clothes"]) + [COAT]
     info["skin_mhmat"] = v["skin"]
     info["skin_material_type"] = "MAKESKIN"
     info["eyes_material_type"] = "MAKESKIN"
@@ -165,6 +196,57 @@ def coverage_scale(alpha, ref, cut=0.5):
     return 0.5 * (lo + hi)
 
 
+def broadcloth_albedo(px):
+    """The coat asset is a knitted cardigan: keep its folds and seams faintly, lose the knit, add a fine twill."""
+    h, w = px.shape[:2]
+    l = px[..., :3].mean(axis=2)
+    m = l.mean()
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    rng = np.random.default_rng(7)
+    twill = 0.03 * np.sin((xx + yy) * (2 * np.pi / 3.0)) + rng.normal(0, 0.025, (h, w))
+    rng2 = np.random.default_rng(11)
+    heather = blur(rng2.normal(0, 1, (h, w)).astype(np.float32), 2) * 0.08     # mixed-fibre wool
+    soft = np.clip(0.55 + (l - m) * 0.35 + twill + heather, 0, 1)
+    out = px.copy()
+    out[..., 0] = out[..., 1] = out[..., 2] = soft
+    out[..., 3] = 1.0
+    return out
+
+
+def broadcloth_normal(px):
+    """The asset's fold relief, softened (no knit loops), plus a fine heavy-twill weave."""
+    out = px.copy()
+    n = px[..., :2] - 0.5
+    soft = np.dstack([blur(n[..., 0].astype(np.float32), 3), blur(n[..., 1].astype(np.float32), 3)])
+    h, w = px.shape[:2]
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    tw = 0.05 * np.cos((xx + yy) * (2 * np.pi / 3.0))
+    out[..., 0] = 0.5 + soft[..., 0] * 1.2 + tw
+    out[..., 1] = 0.5 + soft[..., 1] * 1.2 - tw
+    return out
+
+
+def weather_skin(px):
+    """Lips: MakeHuman paints them pink; take them toward the skin's own tone so they read weathered, not made up."""
+    rgb = px[..., :3]
+    ratio = rgb[..., 0] / np.maximum(rgb[..., 1], 1e-3)
+    base = float(np.median(ratio))
+    t = np.clip((ratio - base * 1.1) / (base * 0.14), 0, 1)
+    lips = blur((t * t * (3 - 2 * t)).astype(np.float32), 1)[..., None]
+    lum = rgb.mean(axis=2, keepdims=True)
+    muted = lum * np.array([1.12, 0.92, 0.82]) * 0.95
+    out = px.copy()
+    out[..., :3] = rgb * (1 - lips * 0.45) + muted * lips * 0.45
+    return out
+
+
+def thin_brows(px):
+    """MakeHuman brows are drawn as solid bars: let the alpha test keep only the denser hairs."""
+    out = px.copy()
+    out[..., 3] = np.clip(px[..., 3] * 0.62, 0, 1)
+    return out
+
+
 def albedo_chain(px, size, alpha_test):
     px = resample_pow2(px, size)
     lin = to_lin(px[..., :3])
@@ -181,17 +263,99 @@ def albedo_chain(px, size, alpha_test):
 
 
 def normal_chain(px, size):
+    """xy normal, z = 1 - |filtered normal| (variance), w = px alpha (skin: facial-hair mask; else 1)."""
     px = resample_pow2(px, size)
     n = px[..., :3] * 2 - 1
+    a = px[..., 3]
     mips = []
     while True:
         nn = n / np.maximum(np.linalg.norm(n, axis=2, keepdims=True), 1e-6)
         ln = np.clip(np.linalg.norm(n, axis=2), 1e-3, 1)
-        mips.append(np.dstack([u8(nn[..., 0] * 0.5 + 0.5), u8(nn[..., 1] * 0.5 + 0.5), u8(1 - ln), u8(np.ones_like(ln))]))
+        mips.append(np.dstack([u8(nn[..., 0] * 0.5 + 0.5), u8(nn[..., 1] * 0.5 + 0.5), u8(1 - ln), u8(a)]))
         if n.shape[0] == 1 or n.shape[1] == 1:
             break
-        n = box(n)
+        n, a = box(n), box(a)
     return mips
+
+
+def blur(a, r):
+    """Three box passes (~gaussian), wrapping."""
+    for _ in range(3):
+        for ax in (0, 1):
+            c = np.cumsum(np.concatenate([np.take(a, range(-r - 1, 0), axis=ax), a, np.take(a, range(0, r), axis=ax)], axis=ax), axis=ax)
+            hi = np.take(c, range(2 * r + 1, c.shape[ax]), axis=ax)
+            lo = np.take(c, range(0, c.shape[ax] - 2 * r - 1), axis=ax)
+            a = (hi - lo) / (2 * r + 1)
+    return a
+
+
+def skin_normal_from_albedo(px, strength=6.0):
+    """Pores, wrinkles and creases from the albedo's fine luminance detail (MakeHuman skins ship without normal maps).
+    Rows run top-down (v decreasing); the game reads +y as +v."""
+    l = to_lin(px[..., :3]).mean(axis=2)
+    l = l / max(l.mean(), 1e-3)
+    fine = l - blur(l, 2)
+    mid = l - blur(l, 8)
+    h = -(fine * 0.8 + mid * 0.35)          # darker = lower (pores, creases)
+    dx = np.roll(h, -1, 1) - np.roll(h, 1, 1)
+    dy = np.roll(h, -1, 0) - np.roll(h, 1, 0)
+    n = np.dstack([-dx * strength, dy * strength, np.ones_like(h)])
+    n /= np.linalg.norm(n, axis=2, keepdims=True)
+    out = np.empty(px.shape, dtype=np.float32)
+    out[..., :3] = n * 0.5 + 0.5
+    out[..., 3] = 1
+    return out
+
+
+def facial_hair_mask(P, Wh, uv, tris, albedo, res):
+    """UV-space mask of where a beard grows (moustache, chin, jaw, cheeks below the cheekbone, sideburns, upper throat),
+    from the shaped head itself. P: vertex positions (game space, +z forward, metres), Wh: head-bone weight per vertex,
+    uv: per-vertex uv (v up), tris: (n,3) vertex indices. Lips are cut out by colour."""
+    head = Wh > 0.5
+    tip = np.argmax(np.where(head, P[:, 2], -1e9))
+    yn, zn = P[tip, 1], P[tip, 2]
+    dy, dz, ax = P[:, 1] - yn, zn - P[:, 2], np.abs(P[:, 0] - P[tip, 0])
+    def sm(e0, e1, x):
+        t = np.clip((x - e0) / (e1 - e0), 0, 1)
+        return t * t * (3 - 2 * t)
+    # cheek line: flat under the nose, rising out to the cheekbone, then up the sideburns
+    top = -0.016 + 1.0 * np.maximum(ax - 0.025, 0) + 0.05 * sm(0.08, 0.095, dz)
+    m = 1 - sm(top - 0.007, top + 0.007, dy)
+    m *= 1 - sm(0.097, 0.112, dz)                                     # stops in front of the ear
+    m *= sm(-0.15, -0.11, dy)                                         # down the throat
+    m *= np.where(dy < -0.075, 1 - sm(0.06, 0.1, dz), 1)              # throat: front only, not the nape
+    m *= np.where(P[:, 1] > yn - 0.2, 1.0, 0.0)
+    out = np.zeros((res, res), dtype=np.float32)
+    sel = tris[(m[tris] > 0.001).any(axis=1)]
+    U = uv[:, 0] * res - 0.5
+    V = (1 - uv[:, 1]) * res - 0.5
+    for a, b, c in sel:
+        xa, ya, xb, yb, xc, yc = U[a], V[a], U[b], V[b], U[c], V[c]
+        x0, x1 = int(max(0, math.floor(min(xa, xb, xc)))), int(min(res - 1, math.ceil(max(xa, xb, xc))))
+        y0, y1 = int(max(0, math.floor(min(ya, yb, yc)))), int(min(res - 1, math.ceil(max(ya, yb, yc))))
+        if x1 < x0 or y1 < y0:
+            continue
+        det = (yb - yc) * (xa - xc) + (xc - xb) * (ya - yc)
+        if abs(det) < 1e-9:
+            continue
+        gx, gy = np.meshgrid(np.arange(x0, x1 + 1), np.arange(y0, y1 + 1))
+        l1 = ((yb - yc) * (gx - xc) + (xc - xb) * (gy - yc)) / det
+        l2 = ((yc - ya) * (gx - xc) + (xa - xc) * (gy - yc)) / det
+        l3 = 1 - l1 - l2
+        ins = (l1 >= -0.02) & (l2 >= -0.02) & (l3 >= -0.02)
+        val = l1 * m[a] + l2 * m[b] + l3 * m[c]
+        blk = out[y0:y1 + 1, x0:x1 + 1]
+        blk[ins] = np.maximum(blk[ins], val[ins])
+    for _ in range(3):                                                # grow past island seams
+        out = np.maximum.reduce([out, np.roll(out, 1, 0), np.roll(out, -1, 0), np.roll(out, 1, 1), np.roll(out, -1, 1)])
+    alb = resample_pow2(albedo, res)
+    r, g = alb[..., 0], alb[..., 1]
+    ratio = r / np.maximum(g, 1e-3)
+    base = np.median(ratio[out > 0.5]) if (out > 0.5).any() else 1.3   # this skin's own red/green: lips stand out from it
+    lips = sm(base * 1.1, base * 1.22, ratio)
+    for _ in range(4):                                                # keep a clean margin round the lips and mouth
+        lips = np.maximum.reduce([lips, np.roll(lips, 1, 0), np.roll(lips, -1, 0), np.roll(lips, 1, 1), np.roll(lips, -1, 1)])
+    return np.clip(out * (1 - lips), 0, 1)
 
 
 def classify(obj):
@@ -211,9 +375,11 @@ def classify(obj):
 
 
 def slot_of(obj, kind, v):
-    """1 top, 2 bottom, 3 feet (order of v['clothes']), 4 hair, 5 brows/lashes, 6 eyes, 0 skin."""
+    """1 top, 2 bottom, 3 feet (order of v['clothes']), 4 hair, 5 brows/lashes, 6 eyes, 7 coat, 0 skin."""
     if kind == K_SKIN:
         return 0
+    if COAT.replace(".mhclo", "").lower() in obj.name.lower():
+        return 7
     if kind == K_EYE:
         return 6
     t = (ObjectService.get_object_type(obj) or "").lower()
@@ -229,7 +395,7 @@ def slot_of(obj, kind, v):
 
 def export(name, v):
     clear_scene()
-    basemesh, rig, eye_mat = build(v)
+    basemesh, rig, eye_mat = build(v, name)
     meshes = [o for o in rig.children_recursive if o.type == "MESH"]
     # MakeSkin eye material: swap in the chosen iris
     for o in meshes:
@@ -254,10 +420,10 @@ def export(name, v):
         bone_rec.append((b.name, bidx[b.parent.name] if b.parent else -1, G(head)))
 
     textures, tex_key = [], {}
-    def add_tex(img, kind, size, alpha_test=False):
+    def add_tex(img, kind, size, alpha_test=False, post=None):
         if img is None:
             return -1
-        key = (bpy.path.abspath(img.filepath), kind, size)
+        key = (bpy.path.abspath(img.filepath), kind, size, post.__name__ if post else "")
         if key in tex_key:
             return tex_key[key]
         try:
@@ -265,6 +431,8 @@ def export(name, v):
         except Exception as e:
             print("  ! texture failed", key[0], e)
             return -1
+        if post:
+            px = post(px)
         chain = albedo_chain(px, size, alpha_test) if kind == 0 else normal_chain(px, size)
         textures.append((kind, chain))
         tex_key[key] = len(textures) - 1
@@ -297,6 +465,9 @@ def export(name, v):
             me.loops.foreach_get("bitangent_sign", ls)
         uv = np.empty(nl * 2, dtype=np.float32); me.uv_layers.active.data.foreach_get("uv", uv); uv = uv.reshape(-1, 2)
         co = np.empty(len(me.vertices) * 3, dtype=np.float32); me.vertices.foreach_get("co", co); co = co.reshape(-1, 3)
+        if slot_of(o, kind, v) == 7:   # stand the coat off the shirt so it never pokes through
+            vn = np.empty(len(me.vertices) * 3, dtype=np.float32); me.vertices.foreach_get("normal", vn)
+            co = co + vn.reshape(-1, 3) * 0.012
         mw = np.array(o.matrix_world, dtype=np.float32)  # evaluated mesh is in object space
         co = co @ mw[:3, :3].T + mw[:3, 3]
         rot = mw[:3, :3]
@@ -332,20 +503,65 @@ def export(name, v):
         tl = np.empty(nt * 3, dtype=np.int32); me.loop_triangles.foreach_get("loops", tl)
         tm = np.empty(nt, dtype=np.int32); me.loop_triangles.foreach_get("material_index", tm)
         tri = inv[tl].reshape(-1, 3) + vbase
+        # metres per uv unit (for woven detail at true thread size), stored x40 in the material flags' top byte
+        tp = co[lv[tl]].reshape(-1, 3, 3); tu = uv[tl].reshape(-1, 3, 2)
+        d3 = sum(np.linalg.norm(tp[:, a] - tp[:, b], axis=1).sum() for a, b in ((0, 1), (1, 2), (2, 0)))
+        d2 = sum(np.linalg.norm(tu[:, a] - tu[:, b], axis=1).sum() for a, b in ((0, 1), (1, 2), (2, 0)))
+        uvq = int(np.clip(round(d3 / max(d2, 1e-6) * 40), 1, 255))
         for mi in np.unique(tm):
             mat = o.material_slots[mi].material if mi < len(o.material_slots) else None
             diff, nrm = find_images(mat)
-            size = {K_SKIN: 1024, K_EYE: 256, K_HAIR: 512, K_TEETH: 256}.get(kind, 512)
+            size = {K_SKIN: 2048, K_EYE: 256, K_HAIR: 1024, K_TEETH: 256}.get(kind, 512)
             alpha = kind == K_HAIR
-            ta = add_tex(diff, 0, size, alpha)
-            tb = add_tex(nrm, 1, min(size, 512))
+            if kind == K_SKIN and diff is not None:
+                # skin: the normal map carries pores (generated when the skin has none) and the facial-hair mask in alpha
+                alb = image_pixels(diff)
+                npx = image_pixels(nrm) if nrm is not None else skin_normal_from_albedo(alb)
+                npx = resample_pow2(npx, 1024).copy()
+                hb = bidx.get("head", -1)
+                Wh = np.where(J[vi] == hb, W[vi], 0).sum(1)
+                Pg = np.column_stack([-P[:, 0], P[:, 2], -P[:, 1]])
+                npx[..., 3] = facial_hair_mask(Pg, Wh, UV, inv[tl].reshape(-1, 3), alb, npx.shape[0])
+                print(f"  facial hair mask: {np.mean(npx[..., 3] > 0.5) * 100:.2f}% of the skin map")
+                ta = add_tex(diff, 0, size, False, weather_skin)
+                textures.append((1, normal_chain(npx, 1024)))
+                tb = len(textures) - 1
+                flags = slot_of(o, kind, v) << 8
+                materials.append((kind, ta, tb, 0.48, flags))
+                sel = tri[tm == mi].reshape(-1)
+                submeshes.append((len(materials) - 1, len(I) and sum(len(x) for x in I), len(sel)))
+                I.append(sel.astype(np.uint32))
+                continue
+            coat = slot_of(o, kind, v) == 7
+            brows = (ObjectService.get_object_type(o) or "").lower() == "eyebrows"
+            ta = add_tex(diff, 0, size, alpha, broadcloth_albedo if coat else (thin_brows if brows else None))
+            tb = add_tex(nrm, 1, min(size, 512), False, broadcloth_normal if coat else None)
             rough = {K_SKIN: 0.48, K_EYE: 0.08, K_HAIR: 0.5, K_CLOTH: 0.86, K_LEATHER: 0.55, K_TEETH: 0.3}[kind]
-            flags = ((1 | 2) if alpha else 0) | (slot_of(o, kind, v) << 8)
+            flags = ((1 | 2) if alpha else 0) | (slot_of(o, kind, v) << 8) | (uvq << 24)
+            if coat:
+                # two cuts of the coat: the long duster (variant 0) and a hip-length jacket (variant 1, triangles above the hip)
+                tsel = tri[tm == mi]
+                yg = P[:, 2]                                  # blender z = game y, for this object's vertices
+                hip = bone_rec[bidx["pelvis"]][2][1] - 0.13
+                keep = (yg[tsel - vbase] > hip).all(axis=1)
+                # waistcoat (variant 2): no sleeves, ends at the belt
+                arms = [bidx[b] for b in bidx if b.startswith(("upperarm", "lowerarm", "hand", "thumb", "index", "middle", "ring", "pinky"))]
+                armW = np.where(np.isin(J[vi], arms), W[vi], 0).sum(1)
+                waist = bone_rec[bidx["pelvis"]][2][1] + 0.03
+                lv_ = tsel - vbase
+                vest = (yg[lv_] > waist).all(axis=1) & (armW[lv_] < 0.25).all(axis=1)
+                for bits, part in ((1, tsel), (2, tsel[keep]), (4, tsel[vest])):
+                    materials.append((kind, ta, tb, rough, flags | (bits << 16)))
+                    sel = part.reshape(-1)
+                    submeshes.append((len(materials) - 1, len(I) and sum(len(x) for x in I), len(sel)))
+                    I.append(sel.astype(np.uint32))
+                print(f"  coat: long {len(tsel)} tris, jacket {int(keep.sum())} tris (hem at {hip:.2f} m), waistcoat {int(vest.sum())} tris")
+                continue
             materials.append((kind, ta, tb, rough, flags))
             sel = tri[tm == mi].reshape(-1)
             submeshes.append((len(materials) - 1, len(I) and sum(len(x) for x in I), len(sel)))
             I.append(sel.astype(np.uint32))
-        print(f"  {o.name}: kind {kind}, {len(uniq)} verts, {nt} tris, mats {[ (m.name if m else None) for m in [s.material for s in o.material_slots]]}")
+        print(f"  {o.name}: {uvq / 40:.2f} m/uv, kind {kind}, {len(uniq)} verts, {nt} tris, mats {[ (m.name if m else None) for m in [s.material for s in o.material_slots]]}")
         vbase += len(uniq)
         eo.to_mesh_clear()
 

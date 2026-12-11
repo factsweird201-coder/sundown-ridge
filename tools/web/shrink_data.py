@@ -5,7 +5,7 @@ import os, struct, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SRC, DST = os.path.join(ROOT, 'build', 'data'), os.path.join(ROOT, 'build', 'webdata')
-MAX_CHR, MAX_NRM, MAX_TEX = int(os.environ.get('MAX_CHR', 512)), int(os.environ.get('MAX_NRM', 256)), int(os.environ.get('MAX_TEX', 512))
+MAX_CHR, MAX_NRM, MAX_TEX = int(os.environ.get('MAX_CHR', 1024)), int(os.environ.get('MAX_NRM', 512)), int(os.environ.get('MAX_TEX', 512))
 
 def chain_bytes(w, h, mips):
     return sum(max(1, w >> k) * max(1, h >> k) * 4 for k in range(mips))

@@ -243,10 +243,11 @@ void Characters::BuildHuman(Renderer& r) {
         Rings G2 = {Rg(0, -0.018f, 0, 0.172f, 0.11f, 0.12f, 2.3f, Vec3(0.5f)), Rg(0, -0.015f, 0, 0.177f, 0.114f, 0.125f, 2.3f, Vec3(0.5f)),
                     Rg(0, 0.018f, 0, 0.177f, 0.114f, 0.125f, 2.3f, Vec3(0.5f)), Rg(0, 0.021f, 0, 0.172f, 0.11f, 0.12f, 2.3f, Vec3(0.5f))};
         mb.Loft(tilt, G2, 18);
-        for (int k = 0; k < 12; k++) {
-            float a = PI * 1.12f + k * 0.07f;
-            Vec3 c(cosf(a) * 0.178f, 0, sinf(a) * 0.125f);
-            mb.Box(RY(-a) * T(c) * tilt, Vec3(0.004f, 0.012f, 0.004f), Vec3(1.0f));
+        for (int k = 0; k < 26; k++) {                 // brass cartridges round the back, each in its leather loop
+            float a = PI * 1.02f + k * 0.054f;
+            Vec3 c(cosf(a) * 0.179f, 0.001f, sinf(a) * 0.127f);
+            mb.Box(RY(-a) * T(c) * tilt, Vec3(0.0042f, 0.0135f, 0.0042f), Vec3(1.0f));
+            mb.Box(RY(-a) * T(c + Vec3(0, -0.004f, 0)) * tilt, Vec3(0.0062f, 0.0062f, 0.0048f), Vec3(0.42f));
         }
         H.gunbelt = Add(r, mb, "h_gunbelt");
     }
@@ -382,6 +383,38 @@ void Characters::BuildHuman(Renderer& r) {
         mb.Tri(I4, a, m, c, Vec3(0.9f)); mb.Tri(I4, m, b, c, Vec3(0.9f));
         mb.Tri(I4, a, c, m, Vec3(0.75f)); mb.Tri(I4, m, c, b, Vec3(0.75f));
         H.bandana = Add(r, mb, "h_bandana");
+    }
+    {   // neckerchief for the realistic bodies (neck-base frame: x side, y up, z forward): a rumpled band knotted round
+        // the collar with a folded triangle draped over the chest
+        const int nu = 32, nv = 4;
+        std::vector<Vec3> pts, cols;
+        for (int v = 0; v < nv; v++) {
+            float t = (float)v / (nv - 1);
+            for (int u = 0; u < nu; u++) {
+                float a = TAU * u / nu;
+                float rumple = 1 + 0.05f * sinf(a * 7 + t * 2.3f) + 0.03f * sinf(a * 13 + 1.1f);
+                float rx = Lerp(0.079f, 0.069f, t) * rumple, rz = Lerp(0.083f, 0.072f, t) * rumple;
+                pts.push_back(Vec3(sinf(a) * rx, -0.006f + t * 0.046f, 0.012f + cosf(a) * rz));
+                cols.push_back(Vec3(0.82f + 0.18f * (0.5f + 0.5f * sinf(a * 7 + t * 2.3f))) * (v == 0 || v == nv - 1 ? 0.88f : 1.0f));
+            }
+        }
+        mb.Surface(I4, nu, nv, true, pts, cols, false, true);
+        pts.clear(); cols.clear();
+        const int du = 11, dv = 8;
+        for (int v = 0; v < dv; v++) {
+            float t = (float)v / (dv - 1);
+            for (int u = 0; u < du; u++) {
+                float w = (float)u / (du - 1) * 2 - 1;                     // -1..1 across
+                float a = w * 0.95f * (1 - t * 0.92f);
+                float y = 0.004f - t * 0.125f;
+                float fold = sinf(w * 9.5f + t * 1.3f) * 0.0045f * (0.3f + t);
+                float zf = 0.012f + cosf(a) * 0.088f + t * 0.05f + fold + 0.006f;
+                pts.push_back(Vec3(sinf(a) * 0.088f * (1 + t * 0.1f), y, zf));
+                cols.push_back(Vec3(0.8f + 0.2f * (0.5f + 0.5f * sinf(w * 9.5f + t * 1.3f))) * (u == 0 || u == du - 1 ? 0.85f : 1.0f));
+            }
+        }
+        mb.Surface(I4, du, dv, false, pts, cols, false, true);
+        H.neckerchief = Add(r, mb, "h_neckerchief");
     }
     // ---- hats (head joint frame offset by +0.235 y when drawn)
     auto brim = [&](float rIn, float rOut, float zScale, const std::function<float(float, float)>& yf) {
@@ -1346,7 +1379,7 @@ void Characters::DrawHuman(Renderer& r, const HumanPose& p, const Outfit& o, flo
     const int idleStyle = (int)(p.seed * 7.0f) % 3;   // 0 relaxed, 1 thumbs in the belt, 2 hands loose and wider
     for (int s = -1; s <= 1; s += 2) {
         int k = s > 0;
-        float sx, sz = s * 0.08f, el, wristT = 0;
+        float sx, sz = s * 0.045f, el, wristT = 0;
         bool right = s > 0;
         bool aimArm = p.aiming && p.weapon > 0 && (right || p.weapon == 2);
         if (aimArm) {
@@ -1489,15 +1522,28 @@ void Characters::DrawHuman(Renderer& r, const HumanPose& p, const Outfit& o, flo
     so.tint[SS_FEET] = Vec4(o.boots, 0.55f);
     so.tint[SS_HAIR] = Vec4(o.hair, 0.6f);
     so.tint[SS_BROWS] = Vec4(o.hair, 0.45f);
+    so.tint[SS_COAT] = Vec4(o.coat, 0.9f);
+    so.tint[SS_BODY] = Vec4(o.hair, -(Clamp(o.stubble, 0.0f, 1.0f) + (o.beard ? 1.0f : 0.0f)));   // stubble / beard from the skin map's mask
+    // the coat layer (models built with tools/make_humans.py): canvas duster knee length, leather and wool a hip-length
+    // jacket, and without a coat the same garment cut into a waistcoat
+    so.variant = o.hasCoat ? (o.coatType == 0 ? 0 : 1) : 2;
+    {   // woven fabrics: shirt cotton / plaid flannel / wool; trousers wool / denim / striped cassimere; coat canvas / leather / wool, waistcoat
+        float h = o.stubble * 5.17f + o.bulk * 9.3f; h -= floorf(h);
+        so.fabric[SS_TOP] = 10.0f + (float)Clamp(o.shirtType, 0, 2);
+        so.fabric[SS_BOTTOM] = o.pantsType == 1 ? 21.0f : (h < 0.4f ? 22.0f : 20.0f);
+        so.fabric[SS_COAT] = o.hasCoat ? 30.0f + (float)Clamp(o.coatType, 0, 2) : 33.0f;
+    }
+    if (!o.hasCoat && o.hasVest) so.tint[SS_COAT] = Vec4(o.vest, 0.92f);
+    else if (!o.hasCoat) so.hideSlots |= 1u << SS_COAT;
     r.DrawSkinned(R.model, pal, so);
 
     // gear fitted to the real body
-    const Vec3 leatherCol(0.42f, 0.33f, 0.18f);
+    const Vec3 leatherCol(0.24f, 0.15f, 0.075f);   // oiled dark-brown gun leather
     {
         float sx = (M.hipHalfW + 0.014f) / 0.177f, sz = (M.hipHalfD + 0.014f) / 0.125f;
         drawP(H.gunbelt, S(Vec3(sx, 1, sz)) * T(M.hipCenter - Vec3(0, 0.05f, 0)) * pal[R.pelvis], leatherCol, MAT_LEATHER);
         Mat4 holsterS = RX(1.3f) * RZ(0.08f) * T(Vec3(M.hipHalfW + 0.016f, M.hipCenter.y - 0.012f, M.hipCenter.z + 0.035f)) * pal[R.pelvis];
-        drawP(H.holster, holsterS, Vec3(1), MAT_LEATHER);
+        drawP(H.holster, holsterS, Vec3(0.66f, 0.62f, 0.6f), MAT_LEATHER);   // darker, matching the oiled gun belt
         if (!gunInHand) drawP(revolver, holsterS, Vec3(1), MAT_METAL);
     }
     if (o.hasHat) {
@@ -1505,7 +1551,7 @@ void Characters::DrawHuman(Renderer& r, const HumanPose& p, const Outfit& o, flo
         float hs = Clamp((M.headWidth + 0.02f) / 0.182f, 0.85f, 1.0f);
         drawP(hm, S(Vec3(hs)) * RX(-0.06f) * T(M.crown + Vec3(0, -0.078f, -0.004f)) * pal[R.head], o.hat, MAT_FELT);
     }
-    if (o.hasBandana && R.neck >= 0) drawP(H.bandana, T(M.bones[R.neck].head + Vec3(0, 0.03f, 0.0f)) * pal[R.head], o.bandana, MAT_CLOTH + CLOTH_COTTON);
+    if (o.hasBandana && R.neck >= 0) drawP(H.neckerchief, T(M.bones[R.neck].head) * pal[R.neck], o.bandana, MAT_CLOTH + CLOTH_COTTON);
     Mat4 handR = T(M.bones[R.hand[1]].head) * pal[R.hand[1]];
     if (gunInHand) drawP(revolver, RX(PI / 2 - rel * 0.9f) * T(Vec3(0, -0.085f, 0.02f)) * handR, Vec3(1), MAT_METAL);
     if (p.weapon == 2) {

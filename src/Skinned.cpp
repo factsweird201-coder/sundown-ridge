@@ -241,7 +241,7 @@ void Renderer::DrawSkinnedPass(int pass, int cascade) {
             const SkinMaterial& mt = m.mats[s.material];
             if (pass != 0 && mt.kind == SK_EYE) continue;
             if (pass == 1 && (mt.kind == SK_HAIR && ((mt.flags >> 8) & 0xFF) == SS_BROWS)) continue;
-            u32 variantBits = (mt.flags >> 16) & 3;
+            u32 variantBits = (mt.flags >> 16) & 7;
             if (variantBits && !(variantBits & (1u << d.o.variant))) continue;
             if (d.o.hideSlots & (1u << ((mt.flags >> 8) & 0xFF))) continue;
             bool twoSided = (mt.flags & 2) != 0;
@@ -252,9 +252,9 @@ void Renderer::DrawSkinnedPass(int pass, int cascade) {
             float flags = (float)((mt.flags & 1) | (mt.texB >= 0 ? 4 : 0) | (mt.flags & 8));
             inst.mat = Vec4((float)mt.kind, mt.rough, d.o.flash, flags);
             inst.tint = slot < SS_COUNT ? d.o.tint[slot] : Vec4(1, 1, 1, 0);
-            inst.extra = Vec4((float)d.palette, 0, 0, 0);
+            inst.extra = Vec4((float)d.palette, slot < SS_COUNT ? d.o.fabric[slot] : 0.0f, (float)(mt.flags >> 24) / 40.0f, 0);   // y fabric, z metres per uv
             float il = 1.0f / std::max(mt.avgLuma, 0.04f);   // shader re-dyes as tint * texel luma
-            inst.tint.x *= il; inst.tint.y *= il; inst.tint.z *= il;
+            if (inst.tint.w > 0) { inst.tint.x *= il; inst.tint.y *= il; inst.tint.z *= il; }   // (skin: tint is hair colour + stubble)
             UploadAlloc ia = g.Upload(sizeof inst, 16); memcpy(ia.cpu, &inst, sizeof inst);
             D3D12_VERTEX_BUFFER_VIEW vbv[2] = {{m.vb.va, m.vb.size, sizeof(SkinVertex)}, {ia.gpu, (UINT)sizeof inst, (UINT)sizeof inst}};
             cl->IASetVertexBuffers(0, 2, vbv);

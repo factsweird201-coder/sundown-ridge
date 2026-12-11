@@ -73,7 +73,7 @@ constexpr float BM_CLAPBOARD = 0.64f, BM_BOARDS = 0.68f, BM_SHINGLE = 0.72f, BM_
 // Skinned characters (tools/make_humans.py -> data/chars/*.chr)
 struct SkinVertex { Vec3 pos, nrm; Vec2 uv; Vec4 tan; u8 j[4], w[4]; };   // 56 bytes
 enum SkinKind { SK_SKIN = 0, SK_EYE = 1, SK_HAIR = 2, SK_CLOTH = 3, SK_LEATHER = 4, SK_TEETH = 5, SK_COAT = 6, SK_METAL = 7 };
-enum SkinSlot { SS_BODY = 0, SS_TOP = 1, SS_BOTTOM = 2, SS_FEET = 3, SS_HAIR = 4, SS_BROWS = 5, SS_EYES = 6, SS_COUNT = 7 };
+enum SkinSlot { SS_BODY = 0, SS_TOP = 1, SS_BOTTOM = 2, SS_FEET = 3, SS_HAIR = 4, SS_BROWS = 5, SS_EYES = 6, SS_COAT = 7, SS_COUNT = 8 };
 struct SkinMaterial { u32 kind; int texA, texB; float rough; u32 flags; float avgLuma = 0.5f; };
 struct SkinSubmesh { u32 material, first, count; };
 struct SkinBone { std::string name; int parent; Vec3 head; };
@@ -108,6 +108,7 @@ struct SkinModel {
 };
 struct SkinDrawOpts {
     Vec4 tint[SS_COUNT];            // rgb, a = how strongly to re-dye that slot
+    float fabric[SS_COUNT] = {};    // woven-cloth pattern per slot (skin.hlsl Fabric: 10s shirts, 20s trousers, 30s coats)
     float flash = 0;
     bool shadow = true, reflect = true;
     u32 variant = 0;                // materials tagged with variant bits draw only for their variant

@@ -9,6 +9,8 @@ struct Outfit {
     Vec3 coat{0.30f, 0.20f, 0.12f}, hat{0.25f, 0.18f, 0.12f}, bandana{0.5f, 0.1f, 0.08f}, boots{0.12f, 0.08f, 0.06f};
     Vec3 hair{0.10f, 0.07f, 0.05f};
     bool hasCoat = true, hasBandana = false, hasHat = true, beard = false;
+    bool hasVest = false;   // waistcoat over the shirt when there's no coat (realistic bodies)
+    Vec3 vest{0.16f, 0.13f, 0.11f};
     int hatStyle = 0;   // 0 cowboy, 1 bowler, 2 flat-brim
     int shirtType = 0;  // 0 cotton, 1 plaid flannel, 2 wool
     int coatType = 0;   // 0 waxed canvas duster, 1 leather, 2 wool with sheepskin collar
@@ -75,7 +77,7 @@ public:
 private:
     struct HumanMeshes {
         int thigh = -1, shin = -1, boot = -1, pelvis = -1, torso = -1, coat = -1, tailL = -1, tailR = -1, belt = -1, gunbelt = -1, holster = -1;
-        int upperArm = -1, forearm = -1, handOpen[2] = {-1, -1}, fist[2] = {-1, -1}, neck = -1, head = -1, eyes = -1, hair = -1, beard = -1, bandana = -1;
+        int upperArm = -1, forearm = -1, handOpen[2] = {-1, -1}, fist[2] = {-1, -1}, neck = -1, head = -1, eyes = -1, hair = -1, beard = -1, bandana = -1, neckerchief = -1;
         int hatCowboy = -1, hatBowler = -1, hatFlat = -1, collar = -1;
     } H;
     struct QuadMeshes {

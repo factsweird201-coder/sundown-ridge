@@ -96,9 +96,9 @@ Outfit Game::RandomOutfit(Rng& r, NpcRole role) {
     else if (role == ROLE_SHERIFF) o.body = 1;
     else o.body = r.Chance(0.3f) ? 2 : 1;
     if (role == ROLE_OUTLAW || role == ROLE_LEADER) {
-        o.shirt = pick({0x5A4A3A, 0x6B2E22, 0x3E4A3A, 0x7A6A55, 0x2E2E36});
+        o.shirt = pick({0x7A6650, 0x7B3A2A, 0x56604C, 0x9A8668, 0x4A4A52, 0x6A7486});
         o.coat = pick({0x2A1E16, 0x3A2A1C, 0x1E1E22, 0x4A3A28, 0x2C2418});
-        o.pants = pick({0x2A2622, 0x3A3026, 0x22252E});
+        o.pants = pick({0x3A342C, 0x4A3E30, 0x2E323C, 0x5A4C3A});
         o.hat = pick({0x1C1612, 0x2E241A, 0x3A2E20});
         o.hasCoat = r.Chance(0.7f);
         o.hasBandana = r.Chance(0.6f);
@@ -112,6 +112,13 @@ Outfit Game::RandomOutfit(Rng& r, NpcRole role) {
         o.hasCoat = r.Chance(0.45f);
         o.hasHat = r.Chance(0.85f);
         if (role == ROLE_SHERIFF) { o.coat = SrgbToLinear(Hex(0x2A2620)); o.hasCoat = true; o.hatStyle = 0; o.hasHat = true; o.beard = true; o.shirt = SrgbToLinear(Hex(0xC8BCA0)); }
+    }
+    // waistcoat for most men without a coat; picked from values already rolled so the rng sequence is unchanged
+    {
+        float h = o.stubble * 7.31f + o.bulk * 3.7f; h -= floorf(h);
+        static const u32 vests[] = {0x2A2420, 0x3A2E24, 0x1E1E22, 0x4A3A2C, 0x34302A, 0x4A2A22};
+        o.hasVest = !o.hasCoat && h < 0.7f;
+        o.vest = SrgbToLinear(Hex(vests[(int)(h * 60.0f) % 6]));
     }
     return o;
 }

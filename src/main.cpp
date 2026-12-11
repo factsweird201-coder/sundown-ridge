@@ -454,8 +454,12 @@ static void Models(float t, float prevT) {
         G.horse.a.pose.pos = ModelPt(3, -30);
         Rng r(77);
         g_mo[0] = G.pl.outfit;
-        g_mo[1] = G.RandomOutfit(r, ROLE_OUTLAW); g_mo[1].hasBandana = true; g_mo[1].hasCoat = false; g_mo[1].hatStyle = 2; g_mo[1].beard = false;
+        g_mo[1] = G.RandomOutfit(r, ROLE_OUTLAW); g_mo[1].hasBandana = true; g_mo[1].hasCoat = false; g_mo[1].hasVest = true; g_mo[1].hatStyle = 2; g_mo[1].beard = false;
         g_mo[2] = G.RandomOutfit(r, ROLE_TOWN); g_mo[2].hatStyle = 1; g_mo[2].hasCoat = true; g_mo[2].beard = false;
+        // show the fabrics: outlaw in a cream shirt and striped cassimere trousers, townsman in denim
+        g_mo[1].shirt = SrgbToLinear(Hex(0xB8A888)); g_mo[1].pants = SrgbToLinear(Hex(0x5A5248)); g_mo[1].pantsType = 0; g_mo[1].shirtType = 0;
+        for (float st = 0.2f; st < 1.0f; st += 0.01f) { float h = st * 5.17f + g_mo[1].bulk * 9.3f; h -= floorf(h); if (h < 0.3f) { g_mo[1].stubble = st; break; } }
+        g_mo[2].pantsType = 1; g_mo[2].pants = SrgbToLinear(Hex(0x3A4A66));
     }
     const float start = 5, hold = 3;
     if (t >= start) {
