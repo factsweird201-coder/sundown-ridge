@@ -627,7 +627,67 @@ static void DrawModelScene() {
     }
 }
 
-static bool s_tour = false, s_models = false;
+static bool s_tour = false, s_models = false, s_towns = false;
+
+// --towns: a photo-camera run round the small towns, each one's landmark from the street and from the air.
+// Views are in the town's own frame (along the street, across it), so they follow the layouts in WorldGen.cpp.
+static const float kTownsStart = 6, kTownsStep = 2.5f;
+static const int kTownsViews = 14;   // the views below, plus the ferry landing
+static void TownsTour(float t, float prevT) {
+    Game& G = g_game;
+    auto at = [&](float x) { return prevT < x && t >= x; };
+    if (at(3)) { G.NewGame(); G.StorySkipPrologue(); }
+    G.env.cloudCover = G.env.cloudTarget = 0.3f; G.env.rain = G.env.rainTarget = 0;
+    struct View { int town; float ca, cs, cu, la, ls, lu, tod; const char* name; };
+    static const View views[] = {
+        {1, -46, -6, 1.7f, -68, 26, 4, 10, "Elk Pass: the sawmill"},
+        {1, -150, -70, 75, -30, 10, 0, 10, "Elk Pass from the air"},
+        {2, 28, -6, 1.7f, 62, 36, 8, 14, "Copper Gulch: the mine"},
+        {2, -70, -100, 75, 20, 15, 0, 14, "Copper Gulch from the air"},
+        {3, -30, -8, 1.7f, -62, 22, 9, 16, "Riverbend: the grain elevator"},
+        {3, -140, -80, 75, -10, 10, 0, 16, "Riverbend from the air"},
+        {4, 22, -4, 1.7f, 56, 30, 7, 12, "Whitepine: the silver mine"},
+        {4, -60, -95, 70, 20, 10, 0, 12, "Whitepine from the air"},
+        {5, 34, -26, 2.2f, -16, -54, 1, 15, "Sweetwater: the stockyard"},
+        {5, 70, -140, 75, -10, -30, 0, 15, "Sweetwater from the air"},
+        {6, -36, 3, 1.7f, 38, 0, 6, 16.5f, "Bitter Springs: the plaza and mission"},
+        {6, -4, -7, 1.7f, -14, 24, 3, 16.5f, "Bitter Springs: the cantina and trading post"},
+        {6, -100, -80, 70, 0, 0, 0, 16.5f, "Bitter Springs from the air"},
+    };
+    const int n = (int)(sizeof views / sizeof views[0]);
+    static_assert(sizeof views / sizeof views[0] + 1 == kTownsViews, "kTownsViews counts the views and the ferry landing");
+    for (int i = 0; i <= n; i++) {
+        float s = kTownsStart + i * kTownsStep;
+        Vec3 from, look; float tod = 12; const char* name = nullptr;
+        if (i < n) {
+            const View& v = views[i];
+            if (v.town >= (int)g_world.towns.size()) continue;
+            from = g_world.TownAt(v.town, v.ca, v.cs); from.y = g_world.GroundHeight(from.x, from.z) + v.cu;
+            look = g_world.TownAt(v.town, v.la, v.ls); look.y = g_world.GroundHeight(look.x, look.z) + v.lu;
+            tod = v.tod; name = v.name;
+        } else {   // the ferry landing, wherever the river put it
+            int dock = -1;
+            for (size_t k = 0; k < g_world.props.size(); k++) if (g_world.props[k].mesh == g_world.m.dock) { dock = (int)k; break; }
+            if (dock < 0) continue;
+            const Prop& p = g_world.props[dock];
+            Vec3 f(sinf(p.yaw), 0, cosf(p.yaw)), sd(f.z, 0, -f.x);   // out over the water, and across
+            look = p.pos + f * 9; look.y = p.pos.y;
+            from = p.pos - f * 10 + sd * 16; from.y = g_world.GroundHeight(from.x, from.z) + 3.0f;
+            tod = 17.5f; name = "Riverbend: the ferry landing";
+        }
+        if (at(s)) {
+            G.env.timeOfDay = tod; G.screen = SCR_NONE; G.cardT = -1;
+            G.state = GS_PHOTO; G.photoHud = false; G.photoLetterbox = false;
+            G.photoPos = from; Vec3 d = look - from;
+            G.photoYaw = atan2f(d.x, d.z); G.photoPitch = -atan2f(d.y, sqrtf(d.x * d.x + d.z * d.z));
+            Vec3 back = from - Normalize(Vec3(d.x, 0, d.z)) * 10;   // the player stands out of shot behind the camera
+            back.y = g_world.Height(back.x, back.z);
+            G.pl.pos = back; G.pl.vel = Vec3(); G.pl.mounted = false;
+            G.horse.a.pose.pos = back - Normalize(Vec3(d.x, 0, d.z)) * 3; G.horse.a.pose.pos.y = g_world.Height(G.horse.a.pose.pos.x, G.horse.a.pose.pos.z);
+        }
+        if (at(s + 2.0f) && name) { LOG("TOWNS shot: %s", name); g_renderer.RequestScreenshot(); }
+    }
+}
 static double s_last = 0, s_fpsTimer = 0, s_cpuUpd = 0, s_cpuWait = 0, s_cpuRec = 0, s_cpuPresent = 0;
 static int s_fpsFrames = 0;
 static float s_autoT = 0;
@@ -693,6 +753,12 @@ static bool RunFrame() {
         if (jumpAt > 5 && prev < 5 && autoT >= 5) { autoT = jumpAt - 1.0f; prev = autoT - 0.01f; }
         Tour(autoT, prev);
         if (autoT > 280) return false;
+    }
+    if (s_towns) {
+        float prev = autoT;
+        autoT += std::min(dt, 0.05f);
+        TownsTour(autoT, prev);
+        if (autoT > kTownsStart + kTownsViews * kTownsStep + 1) return false;
     }
     if (models) {
         float prev = autoT;
@@ -787,9 +853,10 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
         if (wcscmp(argv[i], L"--skin-debug") == 0 && i + 1 < argc) g_renderer.skinDebug = _wtoi(argv[++i]);
         if (wcscmp(argv[i], L"--models-from") == 0 && i + 1 < argc) { models = true; g_modelFirst = _wtoi(argv[++i]); }
         if (wcscmp(argv[i], L"--max") == 0) maximize = true;
+        if (wcscmp(argv[i], L"--towns") == 0) s_towns = true;
     }
     s_tour = tour; s_models = models;
-    g_game.noAutosave = tour || models;
+    g_game.noAutosave = tour || models || s_towns;
 #endif
 
     if (!g_platform.Init("Sundown Ridge", 1600, 900)) Fatal("Could not create the window.");

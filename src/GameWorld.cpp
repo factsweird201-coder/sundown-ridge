@@ -148,8 +148,8 @@ void Game::SpawnTownsfolk() {
         for (int i = 0; i < count; i++) {
             Npc n; n.role = ROLE_TOWN; n.state = NS_WANDER; n.town = (int)t;
             n.outfit = RandomOutfit(r, ROLE_TOWN);
-            float L = T.halfLen * 0.8f;
-            n.pose.pos = g_world.TownAt((int)t, r.Range(-L, L), r.Chance(0.5f) ? r.Range(-11.5f, -10) : r.Range(10, 11.5f));
+            float L = T.theme == 5 ? 26.0f : T.halfLen * 0.8f, S = T.street;   // Bitter Springs: round the plaza
+            n.pose.pos = g_world.TownAt((int)t, r.Range(-L, L), r.Chance(0.5f) ? r.Range(-S - 2.5f, -S - 1) : r.Range(S + 1, S + 2.5f));
             n.target = n.pose.pos; n.home = n.pose.pos;
             n.timer = r.Range(0, 5);
             n.hp = 60; n.maxHp = 60;
@@ -581,9 +581,10 @@ void Game::UpdateTownsfolk(Npc& n, float dt, float dist) {
         if (n.timer < 0) {
             n.timer = g_rng.Range(5, 14);
             int t = n.town >= 0 ? n.town : 0;
-            float L = g_world.towns[t].halfLen * 0.8f;
-            if (g_rng.Chance(0.65f)) n.target = g_world.TownAt(t, g_rng.Range(-L, L), g_rng.Chance(0.5f) ? g_rng.Range(-11.5f, -10) : g_rng.Range(10, 11.5f));
-            else n.target = g_world.TownAt(t, g_rng.Range(-L, L), g_rng.Range(-7, 7));
+            const Town& T = g_world.towns[t];
+            float L = T.theme == 5 ? 26.0f : T.halfLen * 0.8f, S = T.street;
+            if (g_rng.Chance(0.65f)) n.target = g_world.TownAt(t, g_rng.Range(-L, L), g_rng.Chance(0.5f) ? g_rng.Range(-S - 2.5f, -S - 1) : g_rng.Range(S + 1, S + 2.5f));
+            else n.target = g_world.TownAt(t, g_rng.Range(-L, L), g_rng.Range(-(S - 2), S - 2));
         }
         if (DistanceXZ(n.pose.pos, n.target) > 1) { moveTo = n.target; speedWant = 1.35f; }
     }

@@ -643,12 +643,12 @@ void InteriorFill(MeshBuilder& mb, int type, float w, float d, float h, Vec3 flo
 inline float PaneWH(float pw, float ph) { return pw + floorf(ph * 16.0f) * 16.0f; }
 
 // Hollow shell, doorway, floor, ceiling and furniture for a walk-in false-front building.
-void InteriorShell(MeshBuilder& mb, int type, float w, float d, float h, float fz, float top, Vec3 wall, Vec3 trim) {
+void InteriorShell(MeshBuilder& mb, int type, float w, float d, float h, float fz, float top, Vec3 wall, Vec3 trim, float wallMat = BM_CLAPBOARD) {
     Mat4 I = Mat4::Identity();
     const float t = kWallT, dh = kDoorHalf;
     const InteriorLayout L = GetInteriorLayout(type, w, d, h);
     const float ceil = L.ceil;
-    mb.sway = BM_CLAPBOARD;
+    mb.sway = wallMat;
     mb.BoxMinMax(I, Vec3(-w / 2, 0.32f, d / 2 - t), Vec3(w / 2, h, d / 2), wall);
     mb.BoxMinMax(I, Vec3(-w / 2, 0.32f, -d / 2), Vec3(-w / 2 + t, h, d / 2 - t), wall);
     mb.BoxMinMax(I, Vec3(w / 2 - t, 0.32f, -d / 2), Vec3(w / 2, h, d / 2 - t), wall);
@@ -1478,4 +1478,588 @@ void World::BuildMeshes(Renderer& r) {
     mb.Clear(); mb.BoxMinMax(Mat4::Identity(), Vec3(-1.0f, 0.42f, -0.22f), Vec3(1.0f, 0.5f, 0.22f), kWoodPlank);
     mb.BoxMinMax(Mat4::Identity(), Vec3(-0.9f, 0, -0.2f), Vec3(-0.8f, 0.42f, 0.2f), kWoodDark);
     mb.BoxMinMax(Mat4::Identity(), Vec3(0.8f, 0, -0.2f), Vec3(0.9f, 0.42f, 0.2f), kWoodDark); m.bench = r.AddMesh(mb, "bench");
+    BuildLandmarkMeshes(r);
+}
+
+// ------------------------------------------------------------------ town landmarks
+// What each town lives on, so no two look alike from the road: Copper Gulch's and Whitepine's mines,
+// Elk Pass's sawmill, Riverbend's grain elevator and ferry, Sweetwater's stockyard, and Bitter Springs,
+// an adobe town around a plaza with a mission at its head. All front faces -z, like the buildings.
+namespace {
+const Vec3 kTimber(0.30f, 0.22f, 0.15f), kFreshPine(0.56f, 0.43f, 0.28f), kBarkLog(0.24f, 0.16f, 0.10f);
+// linear albedo: mud plaster is a good deal darker than it looks in a photo (0.6 already reads as white paint here)
+const Vec3 kAdobe(0.40f, 0.27f, 0.18f), kAdobeLight(0.47f, 0.34f, 0.23f), kAdobeRose(0.44f, 0.27f, 0.21f), kWhitewash(0.58f, 0.55f, 0.48f);
+
+// a squared timber from a to b
+void Timber(MeshBuilder& mb, Vec3 a, Vec3 b, float r, Vec3 col) {
+    Vec3 d = b - a; float l = Length(d);
+    if (l < 1e-4f) return;
+    Vec3 up = fabsf(d.y) > 0.9f * l ? Vec3(0, 0, 1) : Vec3(0, 1, 0);
+    mb.Box(OrientTo((a + b) * 0.5f, d, up), Vec3(r, r, l * 0.5f), col);
+}
+// a round log from a to b
+void RoundLog(MeshBuilder& mb, Vec3 a, Vec3 b, float r, Vec3 col, int seg = 8) {
+    Vec3 d = b - a; float l = Length(d);
+    if (l < 1e-4f) return;
+    Vec3 up = fabsf(d.y) > 0.9f * l ? Vec3(0, 0, 1) : Vec3(0, 1, 0);
+    mb.Cylinder(Mat4::RotationX(PI / 2) * OrientTo(a, d, up), r, r * 0.92f, l, seg, col, true);
+}
+
+// Mine headframe over the shaft (origin), sheave wheel on top, hoist house behind it on +z.
+MeshBuilder Headframe() {
+    MeshBuilder mb;
+    Mat4 I = Mat4::Identity();
+    mb.sway = BM_TRIM;
+    // cribbed shaft collar
+    for (int k = 0; k < 3; k++) {
+        float y = k * 0.24f;
+        mb.BoxMinMax(I, Vec3(-2.2f, y, -2.2f), Vec3(2.2f, y + 0.24f, -1.9f), kTimber * (k & 1 ? 0.8f : 1.0f));
+        mb.BoxMinMax(I, Vec3(-2.2f, y, 1.9f), Vec3(2.2f, y + 0.24f, 2.2f), kTimber * (k & 1 ? 0.8f : 1.0f));
+        mb.BoxMinMax(I, Vec3(-2.2f, y, -1.9f), Vec3(-1.9f, y + 0.24f, 1.9f), kTimber * (k & 1 ? 1.0f : 0.8f));
+        mb.BoxMinMax(I, Vec3(1.9f, y, -1.9f), Vec3(2.2f, y + 0.24f, 1.9f), kTimber * (k & 1 ? 1.0f : 0.8f));
+    }
+    mb.sway = 0;
+    mb.BoxMinMax(I, Vec3(-1.9f, 0.05f, -1.9f), Vec3(1.9f, 0.1f, 1.9f), Vec3(0.02f, 0.018f, 0.015f));   // the black of the shaft
+    mb.sway = BM_TRIM;
+    const float top = 15.0f;
+    auto leg = [&](int sx, int sz, float y) { float f = y / top; return Vec3(sx * Lerp(1.7f, 0.85f, f), 0.72f + y * (1 - 0.72f / top), sz * Lerp(1.7f, 0.85f, f)); };
+    for (int sx = -1; sx <= 1; sx += 2)
+        for (int sz = -1; sz <= 1; sz += 2) Timber(mb, leg(sx, sz, 0), leg(sx, sz, top), 0.17f, kTimber);
+    const float girts[] = {3.8f, 7.4f, 11.0f, 14.2f};
+    for (int g = 0; g < 4; g++) {
+        float y = girts[g];
+        Timber(mb, leg(-1, -1, y), leg(1, -1, y), 0.11f, kTimber * 0.9f);
+        Timber(mb, leg(-1, 1, y), leg(1, 1, y), 0.11f, kTimber * 0.9f);
+        Timber(mb, leg(-1, -1, y), leg(-1, 1, y), 0.11f, kTimber * 0.9f);
+        Timber(mb, leg(1, -1, y), leg(1, 1, y), 0.11f, kTimber * 0.9f);
+        float y0 = g == 0 ? 0.8f : girts[g - 1];
+        for (int sz = -1; sz <= 1; sz += 2) {   // cross bracing on the front and back faces
+            Timber(mb, leg(-1, sz, y0), leg(1, sz, y), 0.07f, kTimber * 0.85f);
+            Timber(mb, leg(1, sz, y0), leg(-1, sz, y), 0.07f, kTimber * 0.85f);
+        }
+    }
+    // the back legs: long struts down to the hoist house, braced across
+    for (int sx = -1; sx <= 1; sx += 2) {
+        Timber(mb, leg(sx, 1, 13.6f), Vec3(sx * 1.7f, 0.3f, 9.4f), 0.15f, kTimber);
+        Timber(mb, Vec3(sx * 1.25f, 7.0f, 5.0f), leg(sx, 1, 7.4f), 0.09f, kTimber * 0.9f);
+    }
+    Timber(mb, Vec3(-1.45f, 4.6f, 7.0f), Vec3(1.45f, 4.6f, 7.0f), 0.09f, kTimber * 0.9f);
+    // head platform and the sheave
+    mb.sway = BM_DECK;
+    mb.BoxMinMax(I, Vec3(-1.2f, top, -1.2f), Vec3(1.2f, top + 0.15f, 1.2f), kWeathered);
+    mb.sway = BM_TRIM;
+    for (int sx = -1; sx <= 1; sx += 2) {
+        Timber(mb, Vec3(sx * 0.32f, top + 0.3f, -1.1f), Vec3(sx * 0.32f, top + 0.3f, 1.1f), 0.12f, kTimber);
+        mb.BoxMinMax(I, Vec3(sx * 0.32f - 0.14f, top + 0.4f, -0.14f), Vec3(sx * 0.32f + 0.14f, top + 0.75f, 0.14f), kIron);   // bearing blocks
+        for (int sz = -1; sz <= 1; sz += 2) Timber(mb, Vec3(sx * 1.15f, top + 0.15f, sz * 1.15f), Vec3(sx * 1.15f, top + 1.1f, sz * 1.15f), 0.05f, kTimber);   // rail posts
+        Timber(mb, Vec3(sx * 1.15f, top + 1.05f, -1.15f), Vec3(sx * 1.15f, top + 1.05f, 1.15f), 0.04f, kTimber);
+    }
+    const float sy = top + 1.95f, sr = 1.3f;
+    mb.Cylinder(Mat4::RotationZ(PI / 2) * T(0.07f, sy, 0), sr, sr, 0.14f, 22, kIron * 1.3f, false);      // rim
+    mb.Cylinder(Mat4::RotationZ(PI / 2) * T(0.09f, sy, 0), sr - 0.1f, sr - 0.1f, 0.18f, 22, kIron, false);
+    mb.Cylinder(Mat4::RotationZ(PI / 2) * T(0.35f, sy, 0), 0.12f, 0.12f, 0.7f, 8, kIron, true);         // axle
+    for (int k = 0; k < 6; k++) mb.Box(Mat4::RotationX(k * PI / 6) * T(0, sy, 0), Vec3(0.035f, sr - 0.1f, 0.05f), kIron * 1.2f);
+    // the cage at the collar and the hoisting rope down to the drum
+    for (int sx = -1; sx <= 1; sx += 2)
+        for (int sz = -1; sz <= 1; sz += 2) mb.BoxMinMax(I, Vec3(sx * 0.6f - 0.04f, 0.72f, sz * 0.7f - 0.04f), Vec3(sx * 0.6f + 0.04f, 3.1f, sz * 0.7f + 0.04f), kIron);
+    mb.BoxMinMax(I, Vec3(-0.64f, 3.0f, -0.74f), Vec3(0.64f, 3.12f, 0.74f), kIron);
+    Timber(mb, Vec3(0, sy - sr, -0.02f), Vec3(0, 3.12f, 0), 0.025f, kIron);
+    Timber(mb, Vec3(0, sy + 0.1f, sr * 0.95f), Vec3(0, 2.4f, 11.6f), 0.025f, kIron);
+    // hoist house
+    const float hz = 13.6f, hw = 3.5f, hd = 3.0f, hh = 4.0f;
+    const Vec3 boards = kWeathered * 1.05f;
+    mb.sway = BM_STONE;
+    mb.BoxMinMax(I, Vec3(-hw - 0.08f, -0.6f, hz - hd - 0.08f), Vec3(hw + 0.08f, 0.3f, hz + hd + 0.08f), kFootStone);
+    mb.sway = BM_BOARDS;
+    mb.BoxMinMax(I, Vec3(-hw, 0.3f, hz - hd), Vec3(hw, hh, hz + hd), boards);
+    GableRoof(mb, Mat4::RotationY(PI / 2) * T(0, 0, hz), hd * 2, hw * 2, hh, 1.7f, 0.45f, BM_TIN, kTin, BM_BOARDS, boards, kTrimDark * 1.5f);
+    Door(mb, I, 1.6f, 0.3f, hz - hd, 1.3f, 2.3f, kTrimDark * 1.3f, kTrimDark * 1.6f);
+    mb.sway = 0;
+    mb.BoxMinMax(I, Vec3(-0.8f, 1.9f, hz - hd - 0.02f), Vec3(0.8f, 2.9f, hz - hd + 0.01f), Vec3(0.02f, 0.018f, 0.015f));   // where the rope goes in
+    for (int i = 0; i < 2; i++) {
+        float z = hz - 1.4f + i * 2.8f;
+        Window(mb, Mat4::RotationY(-PI / 2), z, 1.3f, -hw, 0.9f, 1.1f, true, kTrimDark * 1.6f);
+        Window(mb, Mat4::RotationY(PI / 2), -z, 1.3f, -hw, 0.9f, 1.1f, true, kTrimDark * 1.6f);
+    }
+    mb.sway = BM_TRIM;
+    mb.Cylinder(T(2.2f, hh + 0.5f, hz + 1.2f), 0.32f, 0.28f, 5.2f, 10, kIron * 1.1f, true);   // boiler stack
+    mb.Cylinder(T(2.2f, hh + 5.7f, hz + 1.2f), 0.4f, 0.4f, 0.12f, 10, kIron, true);
+    mb.sway = 0;
+    return mb;
+}
+
+// Ore bin on legs with a chute down to the track (toward -z).
+MeshBuilder OreBin() {
+    MeshBuilder mb;
+    Mat4 I = Mat4::Identity();
+    mb.sway = BM_TRIM;
+    for (int ix = -1; ix <= 1; ix++)
+        for (int sz = -1; sz <= 1; sz += 2) Timber(mb, Vec3(ix * 2.2f, 0, sz * 1.7f), Vec3(ix * 2.2f, 3.3f, sz * 1.7f), 0.14f, kTimber);
+    for (int sz = -1; sz <= 1; sz += 2) {
+        Timber(mb, Vec3(-2.2f, 1.2f, sz * 1.7f), Vec3(0, 3.0f, sz * 1.7f), 0.07f, kTimber * 0.85f);
+        Timber(mb, Vec3(2.2f, 1.2f, sz * 1.7f), Vec3(0, 3.0f, sz * 1.7f), 0.07f, kTimber * 0.85f);
+    }
+    mb.sway = BM_BOARDS;
+    const Vec3 bc = kWeathered * 0.95f;
+    mb.BoxMinMax(I, Vec3(-2.5f, 3.3f, -2.0f), Vec3(2.5f, 6.2f, -1.86f), bc);
+    mb.BoxMinMax(I, Vec3(-2.5f, 3.3f, 1.86f), Vec3(2.5f, 5.6f, 2.0f), bc);
+    mb.BoxMinMax(I, Vec3(-2.5f, 3.3f, -1.86f), Vec3(-2.36f, 5.9f, 1.86f), bc);
+    mb.BoxMinMax(I, Vec3(2.36f, 3.3f, -1.86f), Vec3(2.5f, 5.9f, 1.86f), bc);
+    mb.BoxMinMax(I, Vec3(-2.4f, 3.2f, -1.9f), Vec3(2.4f, 3.35f, 1.9f), bc * 0.8f);
+    mb.sway = BM_TIN;   // shed roof
+    mb.Quad(I, Vec3(-2.8f, 6.35f, -2.3f), Vec3(2.8f, 6.35f, -2.3f), Vec3(2.8f, 5.75f, 2.3f), Vec3(-2.8f, 5.75f, 2.3f), kTin * 0.9f);
+    mb.sway = BM_BOARDS;
+    mb.Quad(I, Vec3(-2.8f, 6.33f, -2.3f), Vec3(-2.8f, 5.73f, 2.3f), Vec3(2.8f, 5.73f, 2.3f), Vec3(2.8f, 6.33f, -2.3f), bc * 0.7f);
+    // the chute: a sloping trough with a gate at the top
+    Vec3 c0(0, 3.6f, -2.0f), c1(0, 1.75f, -4.6f);
+    Vec3 dir = Normalize(c1 - c0), side(1, 0, 0), up = Cross(dir, side);
+    auto P = [&](Vec3 base, float x, float y) { return base + side * x + up * y; };
+    mb.Quad(I, P(c0, -0.5f, 0), P(c0, 0.5f, 0), P(c1, 0.5f, 0), P(c1, -0.5f, 0), bc * 0.85f);
+    mb.Quad(I, P(c0, -0.5f, 0), P(c1, -0.5f, 0), P(c1, 0.5f, 0), P(c0, 0.5f, 0), bc * 0.6f);
+    for (int sx = -1; sx <= 1; sx += 2) {
+        mb.Quad(I, P(c0, sx * 0.5f, 0), P(c1, sx * 0.5f, 0), P(c1, sx * 0.5f, 0.45f), P(c0, sx * 0.5f, 0.45f), bc * 0.8f);
+        mb.Quad(I, P(c0, sx * 0.5f, 0.45f), P(c1, sx * 0.5f, 0.45f), P(c1, sx * 0.5f, 0), P(c0, sx * 0.5f, 0), bc * 0.8f);
+    }
+    mb.sway = BM_TRIM;
+    Timber(mb, Vec3(-0.6f, 0, -4.3f), Vec3(-0.6f, 1.8f, -4.3f), 0.08f, kTimber);
+    Timber(mb, Vec3(0.6f, 0, -4.3f), Vec3(0.6f, 1.8f, -4.3f), 0.08f, kTimber);
+    Timber(mb, Vec3(-0.7f, 1.7f, -4.3f), Vec3(0.7f, 1.7f, -4.3f), 0.07f, kTimber);
+    for (float y = 0.3f; y < 3.3f; y += 0.35f) Timber(mb, Vec3(2.62f, y, -0.3f), Vec3(2.62f, y, 0.3f), 0.025f, kTimber);   // ladder
+    Timber(mb, Vec3(2.62f, 0, -0.3f), Vec3(2.62f, 3.6f, -0.3f), 0.035f, kTimber);
+    Timber(mb, Vec3(2.62f, 0, 0.3f), Vec3(2.62f, 3.6f, 0.3f), 0.035f, kTimber);
+    mb.sway = BM_STONE;
+    mb.Icosphere(T(0, 5.4f, 0), 1.4f, 1, Vec3(0.36f, 0.27f, 0.22f), 0.25f, nullptr, Vec3(1.5f, 0.35f, 1.2f));   // ore heaped in the bin
+    mb.sway = 0;
+    return mb;
+}
+
+// 12 m of mine track along z
+MeshBuilder Rails() {
+    MeshBuilder mb;
+    Mat4 I = Mat4::Identity();
+    mb.sway = BM_TRIM;
+    for (float z = -5.8f; z <= 5.81f; z += 0.65f) mb.BoxMinMax(I, Vec3(-0.75f, 0, z - 0.1f), Vec3(0.75f, 0.12f, z + 0.1f), kTimber * 0.8f);
+    for (int sx = -1; sx <= 1; sx += 2) mb.BoxMinMax(I, Vec3(sx * 0.45f - 0.035f, 0.12f, -6), Vec3(sx * 0.45f + 0.035f, 0.22f, 6), kIron * 1.6f);
+    mb.sway = 0;
+    return mb;
+}
+
+MeshBuilder OreCart() {
+    MeshBuilder mb;
+    mb.sway = BM_TRIM;
+    const Vec3 rust(0.30f, 0.16f, 0.10f);
+    mb.TaperedBox(T(0, 0.42f, 0), Vec3(0.42f, 0, 0.6f), Vec3(0.58f, 0, 0.82f), 0.72f, rust);
+    mb.BoxMinMax(Mat4::Identity(), Vec3(-0.62f, 1.1f, -0.86f), Vec3(0.62f, 1.16f, 0.86f), rust * 0.8f);   // lip
+    for (int sx = -1; sx <= 1; sx += 2)
+        for (int sz = -1; sz <= 1; sz += 2) mb.Cylinder(Mat4::RotationZ(PI / 2) * T(sx * 0.45f + (sx > 0 ? 0.07f : 0.07f), 0.24f, sz * 0.4f), 0.2f, 0.2f, 0.12f, 10, kIron, true);
+    mb.sway = BM_STONE;
+    mb.Icosphere(T(0, 1.12f, 0), 0.6f, 1, Vec3(0.34f, 0.26f, 0.21f), 0.25f, nullptr, Vec3(0.9f, 0.4f, 1.3f));
+    mb.sway = 0;
+    return mb;
+}
+
+// Open-sided mill shed with the saw, the log carriage and a steam boiler behind (+z).
+MeshBuilder Sawmill() {
+    MeshBuilder mb;
+    Mat4 I = Mat4::Identity();
+    const float L = 10.0f, D = 4.5f, H = 4.2f;
+    mb.sway = BM_STONE;
+    for (float x = -L; x <= L + 0.01f; x += 4.0f)
+        for (int sz = -1; sz <= 1; sz += 2) mb.BoxMinMax(I, Vec3(x - 0.35f, -0.4f, sz * D - 0.35f), Vec3(x + 0.35f, 0.25f, sz * D + 0.35f), kFootStone);
+    mb.sway = BM_DECK;
+    mb.BoxMinMax(I, Vec3(-L - 0.2f, 0.25f, -D - 0.2f), Vec3(L + 0.2f, 0.55f, D + 0.2f), kWeathered);
+    mb.sway = BM_TRIM;
+    for (float x = -L; x <= L + 0.01f; x += 4.0f) {
+        for (int sz = -1; sz <= 1; sz += 2) Timber(mb, Vec3(x, 0.55f, sz * D), Vec3(x, H, sz * D), 0.15f, kTimber);
+        Timber(mb, Vec3(x, H, -D - 0.2f), Vec3(x, H, D + 0.2f), 0.12f, kTimber * 0.9f);
+        for (int sz = -1; sz <= 1; sz += 2) {   // knee braces
+            if (x > -L) Timber(mb, Vec3(x, H - 1.0f, sz * D), Vec3(x - 1.0f, H, sz * D), 0.06f, kTimber * 0.85f);
+            if (x < L) Timber(mb, Vec3(x, H - 1.0f, sz * D), Vec3(x + 1.0f, H, sz * D), 0.06f, kTimber * 0.85f);
+        }
+    }
+    for (int sz = -1; sz <= 1; sz += 2) Timber(mb, Vec3(-L - 0.2f, H, sz * D), Vec3(L + 0.2f, H, sz * D), 0.12f, kTimber * 0.9f);
+    GableRoof(mb, I, 2 * L, 2 * D, H, 2.2f, 0.55f, BM_TIN, kTin * 0.95f, BM_BOARDS, kWeathered, kTrimDark * 1.5f);
+    // the carriage track and a log riding on it toward the saw
+    for (int sz = -1; sz <= 1; sz += 2) mb.BoxMinMax(I, Vec3(-L + 0.5f, 0.55f, sz * 0.7f - 0.1f), Vec3(L - 0.5f, 0.75f, sz * 0.7f + 0.1f), kTimber);
+    mb.BoxMinMax(I, Vec3(-5.5f, 0.75f, -0.9f), Vec3(-1.5f, 1.0f, 0.9f), kTimber * 1.1f);
+    for (int k = 0; k < 3; k++) mb.BoxMinMax(I, Vec3(-5.3f + k * 1.6f, 1.0f, 0.55f), Vec3(-4.9f + k * 1.6f, 1.7f, 0.85f), kIron);   // dogs holding the log
+    RoundLog(mb, Vec3(-6.5f, 1.45f, 0), Vec3(-0.6f, 1.45f, 0), 0.45f, kBarkLog, 10);
+    // the saw: a big blade in its frame, driven off a shaft from the engine
+    mb.Cylinder(Mat4::RotationX(PI / 2) * T(1.2f, 1.75f, -1.25f), 1.05f, 1.05f, 0.04f, 24, Vec3(0.42f, 0.42f, 0.44f), true);
+    mb.Cylinder(Mat4::RotationX(PI / 2) * T(1.2f, 1.75f, -1.6f), 0.1f, 0.1f, 7.8f, 8, kIron, true);
+    mb.BoxMinMax(I, Vec3(0.2f, 0.55f, -1.7f), Vec3(0.4f, 1.6f, -1.1f), kTimber);
+    mb.BoxMinMax(I, Vec3(2.0f, 0.55f, -1.7f), Vec3(2.2f, 1.6f, -1.1f), kTimber);
+    mb.BoxMinMax(I, Vec3(0.2f, 1.5f, -1.75f), Vec3(2.2f, 1.62f, -1.05f), kTimber);
+    // fresh-sawn boards and slabs stacked inside
+    for (int k = 0; k < 6; k++) mb.BoxMinMax(I, Vec3(3.5f, 0.55f + k * 0.07f, -3.6f + (k & 1) * 0.05f), Vec3(8.5f, 0.61f + k * 0.07f, -2.6f + (k & 1) * 0.05f), kFreshPine * (0.92f + 0.03f * k));
+    // boiler house behind: brick setting, the boiler and a tall stack
+    mb.sway = BM_STONE;
+    mb.BoxMinMax(I, Vec3(-2.6f, -0.3f, 5.6f), Vec3(2.6f, 1.0f, 8.4f), Vec3(0.46f, 0.26f, 0.2f));
+    mb.sway = BM_TRIM;
+    mb.Cylinder(Mat4::RotationZ(PI / 2) * T(2.2f, 1.85f, 7.0f), 0.85f, 0.85f, 4.4f, 16, kIron * 1.5f, true);
+    for (int k = 0; k < 4; k++) mb.Cylinder(Mat4::RotationZ(PI / 2) * T(1.6f - k * 1.1f, 1.85f, 7.0f), 0.88f, 0.88f, 0.08f, 16, kIron, false);
+    mb.Cylinder(T(-1.6f, 2.5f, 7.0f), 0.32f, 0.28f, 9.5f, 10, kIron * 1.2f, true);
+    mb.Cylinder(T(-1.6f, 12.0f, 7.0f), 0.42f, 0.42f, 0.14f, 10, kIron, true);
+    mb.Cylinder(T(0.8f, 2.6f, 7.0f), 0.25f, 0.25f, 0.9f, 8, kIron * 1.3f, true);   // steam dome
+    mb.sway = 0;
+    return mb;
+}
+
+// Stickered stack of fresh lumber (along x)
+MeshBuilder LumberStack() {
+    MeshBuilder mb;
+    Mat4 I = Mat4::Identity();
+    mb.sway = BM_TRIM;
+    for (int k = -1; k <= 1; k++) mb.BoxMinMax(I, Vec3(k * 1.7f - 0.15f, 0, -1.3f), Vec3(k * 1.7f + 0.15f, 0.25f, 1.3f), kTimber * 0.8f);
+    float y = 0.25f;
+    Rng rng(91);
+    for (int layer = 0; layer < 9; layer++) {
+        for (int b = 0; b < 8; b++) {
+            float z0 = -1.2f + b * 0.3f;
+            mb.BoxMinMax(I, Vec3(-2.0f + rng.Range(-0.05f, 0.05f), y, z0 + 0.01f), Vec3(2.0f + rng.Range(-0.05f, 0.05f), y + 0.06f, z0 + 0.28f), kFreshPine * rng.Range(0.88f, 1.08f));
+        }
+        y += 0.06f;
+        for (int k = -1; k <= 1; k++) mb.BoxMinMax(I, Vec3(k * 1.7f - 0.03f, y, -1.25f), Vec3(k * 1.7f + 0.03f, y + 0.035f, 1.25f), kFreshPine * 0.7f);   // stickers
+        y += 0.035f;
+    }
+    mb.sway = BM_TIN;   // a sheet of tin to keep the rain off
+    mb.Quad(I, Vec3(-2.2f, y + 0.02f, -1.4f), Vec3(2.2f, y + 0.02f, -1.4f), Vec3(2.2f, y + 0.12f, 1.4f), Vec3(-2.2f, y + 0.12f, 1.4f), kTin * 0.85f);
+    mb.sway = 0;
+    return mb;
+}
+
+// Log deck: a pyramid of barked logs on skids (along x)
+MeshBuilder LogDeck() {
+    MeshBuilder mb;
+    Rng rng(57);
+    mb.sway = BM_TRIM;
+    for (int sz = -1; sz <= 1; sz += 2) mb.BoxMinMax(Mat4::Identity(), Vec3(-2.6f, 0, sz * 1.2f - 0.15f), Vec3(2.6f, 0.2f, sz * 1.2f + 0.15f), kTimber * 0.8f);
+    mb.sway = 0;
+    const int rows[] = {4, 3, 2, 1};
+    float y = 0.2f;
+    for (int row = 0; row < 4; row++) {
+        int n = rows[row];
+        for (int i = 0; i < n; i++) {
+            float r = rng.Range(0.3f, 0.38f), z = (i - (n - 1) * 0.5f) * 0.72f, x0 = rng.Range(-3.6f, -3.2f), x1 = rng.Range(3.2f, 3.6f);
+            RoundLog(mb, Vec3(x0, y + r, z), Vec3(x1, y + r, z), r, kBarkLog * rng.Range(0.85f, 1.15f), 9);
+            mb.Cylinder(Mat4::RotationZ(PI / 2) * T(x0 + 0.005f, y + r, z), r * 0.88f, r * 0.88f, 0.01f, 9, kFreshPine * 1.1f, true);   // cut ends
+            mb.Cylinder(Mat4::RotationZ(-PI / 2) * T(x1 - 0.005f, y + r, z), r * 0.88f, r * 0.88f, 0.01f, 9, kFreshPine * 1.1f, true);
+        }
+        y += 0.6f;
+    }
+    return mb;
+}
+
+// Grain elevator: a tin-clad bin tower with a headhouse, the company's name up top, a driveway shed on +x.
+MeshBuilder Elevator(const char* name) {
+    MeshBuilder mb;
+    Mat4 I = Mat4::Identity();
+    mb.sway = BM_STONE;
+    mb.BoxMinMax(I, Vec3(-3.5f, -0.6f, -3.5f), Vec3(3.5f, 0.5f, 3.5f), kFootStone);
+    mb.sway = BM_TIN;
+    const Vec3 tin = kTin * 0.95f;
+    mb.BoxMinMax(I, Vec3(-3.2f, 0.5f, -3.2f), Vec3(3.2f, 15.0f, 3.2f), tin);
+    GableRoof(mb, I, 6.4f, 6.4f, 15.0f, 1.2f, 0.3f, BM_TIN, kTin * 0.8f, BM_TIN, tin, kTrimDark * 1.4f);
+    mb.BoxMinMax(I, Vec3(-1.5f, 15.6f, -2.6f), Vec3(1.5f, 19.4f, 2.6f), tin);   // headhouse
+    GableRoof(mb, Mat4::RotationY(PI / 2), 5.2f, 3.0f, 19.4f, 1.0f, 0.3f, BM_TIN, kTin * 0.8f, BM_TIN, tin, kTrimDark * 1.4f);
+    for (int sx = -1; sx <= 1; sx += 2) Window(mb, Mat4::RotationY(sx * PI / 2), 0, 17.2f, -1.5f, 0.8f, 1.0f, false, kTrimDark * 1.6f);
+    // the sign, painted on a dark board across the front
+    mb.sway = BM_SIGN;
+    mb.BoxMinMax(I, Vec3(-2.9f, 11.4f, -3.28f), Vec3(2.9f, 13.4f, -3.2f), Vec3(0.12f, 0.11f, 0.1f));
+    Lettering(mb, I, name, 0, 12.4f, -3.28f, 5.2f, 1.2f, Vec3(0.82f, 0.78f, 0.68f), Vec3(0.05f, 0.05f, 0.05f));
+    // driveway shed on +x, open at the front
+    mb.sway = BM_BOARDS;
+    const Vec3 boards = kWeathered;
+    mb.BoxMinMax(I, Vec3(3.2f, 0.3f, 2.4f), Vec3(8.4f, 5.4f, 2.6f), boards);
+    mb.BoxMinMax(I, Vec3(8.2f, 0.3f, -2.6f), Vec3(8.4f, 5.4f, 2.6f), boards);
+    mb.BoxMinMax(I, Vec3(3.2f, 4.2f, -2.6f), Vec3(8.4f, 5.4f, -2.4f), boards);
+    mb.sway = BM_TRIM;
+    Timber(mb, Vec3(5.8f, 0.3f, -2.5f), Vec3(5.8f, 4.2f, -2.5f), 0.12f, kTimber);
+    mb.sway = BM_TIN;
+    mb.Quad(I, Vec3(3.2f, 6.1f, -2.9f), Vec3(8.8f, 5.3f, -2.9f), Vec3(8.8f, 5.3f, 2.9f), Vec3(3.2f, 6.1f, 2.9f), kTin * 0.85f);
+    mb.sway = BM_BOARDS;
+    mb.Quad(I, Vec3(3.2f, 6.08f, -2.9f), Vec3(3.2f, 6.08f, 2.9f), Vec3(8.8f, 5.28f, 2.9f), Vec3(8.8f, 5.28f, -2.9f), boards * 0.7f);
+    mb.sway = BM_DECK;
+    mb.BoxMinMax(I, Vec3(3.3f, 0.0f, -2.5f), Vec3(8.2f, 0.32f, 2.4f), kWeathered * 0.9f);
+    // the loading spout out over the wagon road
+    mb.sway = BM_TRIM;
+    RoundLog(mb, Vec3(-2.2f, 13.6f, -3.25f), Vec3(-4.2f, 4.2f, -6.4f), 0.17f, kIron * 1.8f, 8);
+    Timber(mb, Vec3(-4.2f, 0, -6.4f), Vec3(-4.2f, 4.3f, -6.4f), 0.1f, kTimber);
+    mb.sway = 0;
+    return mb;
+}
+
+// Ferry landing: a plank dock on pilings running out along +z (deck at y = 0)
+MeshBuilder Dock() {
+    MeshBuilder mb;
+    Mat4 I = Mat4::Identity();
+    mb.sway = BM_TRIM;
+    for (float z = 0; z <= 14.01f; z += 2.8f)
+        for (int sx = -1; sx <= 1; sx += 2) mb.Cylinder(T(sx * 1.45f, -3.5f, z), 0.16f, 0.15f, 3.95f, 8, kTimber * 0.75f, true);
+    for (int sx = -1; sx <= 1; sx += 2) mb.BoxMinMax(I, Vec3(sx * 1.45f - 0.1f, -0.32f, -0.2f), Vec3(sx * 1.45f + 0.1f, -0.1f, 14.2f), kTimber * 0.8f);
+    mb.sway = BM_DECK;
+    mb.BoxMinMax(I, Vec3(-1.6f, -0.1f, -0.2f), Vec3(1.6f, 0.0f, 14.3f), kWeathered);
+    // a plank ramp down to the bank
+    mb.Quad(I, Vec3(-1.4f, -1.0f, -3.2f), Vec3(1.4f, -1.0f, -3.2f), Vec3(1.4f, 0.0f, -0.2f), Vec3(-1.4f, 0.0f, -0.2f), kWeathered * 0.9f);
+    mb.Quad(I, Vec3(-1.4f, -1.06f, -3.2f), Vec3(-1.4f, -0.06f, -0.2f), Vec3(1.4f, -0.06f, -0.2f), Vec3(1.4f, -1.06f, -3.2f), kWeathered * 0.6f);
+    mb.sway = BM_TRIM;
+    for (int sx = -1; sx <= 1; sx += 2) {
+        mb.Cylinder(T(sx * 1.35f, 0, 13.8f), 0.14f, 0.12f, 0.6f, 8, kTimber * 0.7f, true);   // bollards
+        mb.Cylinder(T(sx * 1.35f, 0, 7.0f), 0.14f, 0.12f, 0.6f, 8, kTimber * 0.7f, true);
+    }
+    // the ferry bell on its post at the shore end
+    Timber(mb, Vec3(1.45f, 0, 0.3f), Vec3(1.45f, 2.6f, 0.3f), 0.07f, kTimber);
+    Timber(mb, Vec3(1.45f, 2.55f, 0.3f), Vec3(0.95f, 2.55f, 0.3f), 0.05f, kTimber);
+    mb.Cone(Mat4::RotationX(PI) * T(0.95f, 2.5f, 0.3f), 0.17f, 0.3f, 10, Vec3(0.5f, 0.38f, 0.16f));
+    mb.sway = 0;
+    return mb;
+}
+
+// Cable ferry: a flat scow with rails and a capstan (deck at y = 0.3, long axis z)
+MeshBuilder Ferry() {
+    MeshBuilder mb;
+    Mat4 I = Mat4::Identity();
+    mb.sway = BM_BOARDS;
+    const Vec3 hull = kTimber * 0.7f;
+    mb.BoxMinMax(I, Vec3(-2.1f, -0.7f, -4.0f), Vec3(2.1f, 0.25f, 4.0f), hull);
+    mb.Quad(I, Vec3(-2.1f, 0.25f, -4.0f), Vec3(2.1f, 0.25f, -4.0f), Vec3(2.1f, -0.7f, -4.0f), Vec3(-2.1f, 0.05f, -4.9f), hull * 0.9f);   // raked ends (aprons)
+    mb.Quad(I, Vec3(2.1f, 0.25f, 4.0f), Vec3(-2.1f, 0.25f, 4.0f), Vec3(-2.1f, -0.7f, 4.0f), Vec3(2.1f, 0.05f, 4.9f), hull * 0.9f);
+    mb.sway = BM_DECK;
+    mb.BoxMinMax(I, Vec3(-2.0f, 0.25f, -3.9f), Vec3(2.0f, 0.32f, 3.9f), kWeathered);
+    mb.sway = BM_TRIM;
+    for (int sx = -1; sx <= 1; sx += 2) {
+        for (float z = -3.6f; z <= 3.61f; z += 1.2f) Timber(mb, Vec3(sx * 1.95f, 0.32f, z), Vec3(sx * 1.95f, 1.2f, z), 0.04f, kTimber);
+        Timber(mb, Vec3(sx * 1.95f, 1.18f, -3.7f), Vec3(sx * 1.95f, 1.18f, 3.7f), 0.05f, kTimber);
+    }
+    mb.Cylinder(T(1.2f, 0.32f, 0), 0.25f, 0.22f, 0.9f, 10, kTimber, true);   // capstan for the cable
+    Timber(mb, Vec3(1.2f, 1.1f, -0.7f), Vec3(1.2f, 1.1f, 0.7f), 0.04f, kTimber);
+    mb.sway = 0;
+    return mb;
+}
+
+// Loading chute for the stockyard: a cleated ramp between plank sides, rising along +z
+MeshBuilder Chute() {
+    MeshBuilder mb;
+    Mat4 I = Mat4::Identity();
+    mb.sway = BM_DECK;
+    mb.Quad(I, Vec3(-0.55f, 0.05f, -3.5f), Vec3(0.55f, 0.05f, -3.5f), Vec3(0.55f, 1.4f, 2.0f), Vec3(-0.55f, 1.4f, 2.0f), kWeathered);
+    mb.BoxMinMax(I, Vec3(-0.6f, 1.3f, 2.0f), Vec3(0.6f, 1.4f, 3.2f), kWeathered);
+    mb.sway = BM_TRIM;
+    for (float t = 0.08f; t < 1.0f; t += 0.11f) {   // cleats
+        float z = Lerp(-3.5f, 2.0f, t), y = Lerp(0.05f, 1.4f, t);
+        mb.BoxMinMax(I, Vec3(-0.55f, y, z - 0.04f), Vec3(0.55f, y + 0.05f, z + 0.04f), kTimber);
+    }
+    for (int sx = -1; sx <= 1; sx += 2) {
+        for (float z = -3.5f; z <= 3.21f; z += 1.34f) {
+            float base = Lerp(0.0f, 1.4f, Saturate((z + 3.5f) / 5.5f));
+            Timber(mb, Vec3(sx * 0.7f, 0, z), Vec3(sx * 0.7f, base + 1.7f, z), 0.08f, kTimber);
+        }
+        for (int k = 0; k < 4; k++) {
+            float dy = 0.4f + k * 0.38f;
+            Timber(mb, Vec3(sx * 0.74f, dy, -3.5f), Vec3(sx * 0.74f, dy + 1.4f, 2.0f), 0.025f, kWeathered * 1.1f);
+            Timber(mb, Vec3(sx * 0.74f, 1.4f + dy, 2.0f), Vec3(sx * 0.74f, 1.4f + dy, 3.2f), 0.025f, kWeathered * 1.1f);
+        }
+    }
+    mb.sway = 0;
+    return mb;
+}
+
+// Adobe for Bitter Springs. Walk-in version: the same shell, doorway, porch and window contract as
+// FalseFront (so the interior layouts, colliders and floors all agree), dressed as plastered adobe with a
+// parapet, vigas, canales and a portal of peeled posts.
+MeshBuilder AdobeWalkIn(float w, float d, float h, Vec3 wall, Vec3 signCol, const char* name, bool twoStory, int interior) {
+    MeshBuilder mb;
+    Mat4 I = Mat4::Identity();
+    const float fz = -d / 2 - 0.2f, top = h + 0.75f, t = kWallT;
+    const Vec3 trim = kTrimDark * 1.7f;
+    mb.sway = BM_STONE;
+    mb.BoxMinMax(I, Vec3(-w / 2 - 0.08f, -0.6f, -d / 2), Vec3(w / 2 + 0.08f, 0.32f, d / 2 + 0.08f), Vec3(0.5f, 0.42f, 0.34f));
+    InteriorShell(mb, interior, w, d, h, fz, top, wall, trim, BM_PLASTER);
+    mb.sway = BM_PLASTER;
+    // parapet round the flat roof, and the mud roof itself
+    mb.BoxMinMax(I, Vec3(-w / 2, h, d / 2 - 0.3f), Vec3(w / 2, top - 0.15f, d / 2), wall);
+    mb.BoxMinMax(I, Vec3(-w / 2, h, -d / 2), Vec3(-w / 2 + 0.3f, top - 0.15f, d / 2 - 0.3f), wall);
+    mb.BoxMinMax(I, Vec3(w / 2 - 0.3f, h, -d / 2), Vec3(w / 2, top - 0.15f, d / 2 - 0.3f), wall);
+    mb.BoxMinMax(I, Vec3(-w / 2 + 0.3f, h - 0.2f, -d / 2 + 0.1f), Vec3(w / 2 - 0.3f, h - 0.05f, d / 2 - 0.3f), wall * 0.82f);
+    mb.BoxMinMax(I, Vec3(-w / 2 - 0.1f, top - 0.12f, fz - 0.06f), Vec3(w / 2 + 0.1f, top + 0.02f, -d / 2 + t), wall * 0.95f);   // rounded cap on the front
+    // vigas: the roof beams, their ends standing out of the walls
+    mb.sway = BM_TRIM;
+    for (float x = -w / 2 + 0.7f; x < w / 2 - 0.5f; x += 1.0f) {
+        mb.Cylinder(Mat4::RotationX(-PI / 2) * T(x, h - 0.45f, fz + 0.2f), 0.12f, 0.1f, 0.85f, 7, kTimber * 1.1f, true);
+        mb.Cylinder(Mat4::RotationX(PI / 2) * T(x, h - 0.45f, d / 2 - 0.2f), 0.12f, 0.1f, 0.75f, 7, kTimber * 1.1f, true);
+    }
+    for (int i = 0; i < 2; i++) {   // canales: wooden drain spouts through the side parapets
+        float z = Lerp(-d / 4, d / 4, (float)i) + 0.6f;
+        mb.BoxMinMax(I, Vec3(w / 2 - 0.1f, h - 0.1f, z - 0.13f), Vec3(w / 2 + 0.75f, h + 0.06f, z + 0.13f), kTimber);
+        mb.BoxMinMax(I, Vec3(-w / 2 - 0.75f, h - 0.1f, z - 0.13f), Vec3(-w / 2 + 0.1f, h + 0.06f, z + 0.13f), kTimber);
+    }
+    // windows: the same places as the false fronts (the interiors' panes expect them there)
+    float side = std::max(1.7f, w * 0.3f);
+    Window(mb, I, -side, 0.95f, fz, 1.5f, 1.8f, true, trim);
+    Window(mb, I, side, 0.95f, fz, 1.5f, 1.8f, true, trim);
+    for (int i = 0; i < 2; i++) {
+        float z = Lerp(-d / 4, d / 4, (float)i);
+        Window(mb, Mat4::RotationY(-PI / 2), z, 1.25f, -w / 2, 1.0f, 1.35f, true, trim);
+        Window(mb, Mat4::RotationY(PI / 2), -z, 1.25f, -w / 2, 1.0f, 1.35f, true, trim);
+    }
+    if (twoStory)
+        for (int i = -1; i <= 1; i++) Window(mb, I, i * w * 0.3f, h * 0.55f + 0.4f, fz, 0.95f, 1.45f, true, trim);
+    // the business's name, painted straight onto the plaster above the portal
+    float sy0 = twoStory ? h - 1.55f : h - 1.2f, sy1 = sy0 + 0.75f;
+    mb.sway = BM_SIGN;
+    mb.BoxMinMax(I, Vec3(-w * 0.36f, sy0, fz - 0.03f), Vec3(w * 0.36f, sy1, fz + 0.01f), signCol);
+    Lettering(mb, I, name, 0, (sy0 + sy1) * 0.5f, fz - 0.03f, w * 0.62f, (sy1 - sy0) * 0.62f, Vec3(0.86f, 0.8f, 0.66f), signCol * 0.4f);
+    // portal: flagstone deck (the false fronts' porch, so floors agree), peeled posts with corbels, a latilla roof
+    const float depth = 2.8f, x0 = -w / 2 - 0.3f, x1 = w / 2 + 0.3f, ze = fz - depth, roofY = 3.1f;
+    mb.sway = BM_STONE;
+    mb.BoxMinMax(I, Vec3(x0, 0.0f, ze), Vec3(x1, 0.35f, fz), Vec3(0.55f, 0.45f, 0.36f));
+    mb.BoxMinMax(I, Vec3(-0.9f, 0.0f, ze - 0.62f), Vec3(0.9f, 0.12f, ze - 0.3f), Vec3(0.5f, 0.42f, 0.34f));
+    mb.BoxMinMax(I, Vec3(-0.9f, 0.12f, ze - 0.32f), Vec3(0.9f, 0.24f, ze), Vec3(0.5f, 0.42f, 0.34f));
+    mb.sway = BM_TRIM;
+    int posts = std::max(3, (int)(w / 3.0f) + 1);
+    for (int i = 0; i < posts; i++) {
+        float x = Lerp(-w / 2, w / 2, i / float(posts - 1)), pz = ze + 0.22f;
+        mb.Cylinder(T(x, 0.35f, pz), 0.13f, 0.11f, roofY - 0.55f, 8, kTimber * 1.15f, true);
+        mb.BoxMinMax(I, Vec3(x - 0.45f, roofY - 0.42f, pz - 0.12f), Vec3(x + 0.45f, roofY - 0.22f, pz + 0.12f), kTimber);   // zapata
+    }
+    mb.BoxMinMax(I, Vec3(x0, roofY - 0.22f, ze + 0.06f), Vec3(x1, roofY, ze + 0.38f), kTimber);
+    for (float x = x0 + 0.25f; x < x1; x += 0.8f) mb.Cylinder(Mat4::RotationX(PI / 2) * T(x, roofY + 0.07f, ze - 0.15f), 0.08f, 0.08f, depth + 0.15f, 6, kTimber * 1.1f, true);
+    mb.sway = BM_BOARDS;   // latillas laid across the vigas, mud on top
+    mb.BoxMinMax(I, Vec3(x0 - 0.1f, roofY + 0.15f, ze - 0.2f), Vec3(x1 + 0.1f, roofY + 0.22f, fz), kWeathered * 1.05f);
+    mb.sway = BM_PLASTER;
+    mb.BoxMinMax(I, Vec3(x0 - 0.1f, roofY + 0.22f, ze - 0.2f), Vec3(x1 + 0.1f, roofY + 0.32f, fz), wall * 0.85f);
+    mb.sway = BM_TRIM;   // hitching rail
+    mb.BoxMinMax(I, Vec3(-w / 2, 0.92f, ze - 0.95f), Vec3(w / 2, 1.02f, ze - 0.85f), kWeathered);
+    mb.BoxMinMax(I, Vec3(-w / 2, 0, ze - 0.96f), Vec3(-w / 2 + 0.12f, 1.02f, ze - 0.84f), kWeathered);
+    mb.BoxMinMax(I, Vec3(w / 2 - 0.12f, 0, ze - 0.96f), Vec3(w / 2, 1.02f, ze - 0.84f), kWeathered);
+    mb.sway = 0;
+    return mb;
+}
+
+// A solid adobe home: flat roof, parapet, vigas, a plank door, small deep windows; one has a horno oven.
+MeshBuilder AdobeHouse(float w, float d, float h, Vec3 wall, bool horno, bool portal) {
+    MeshBuilder mb;
+    Mat4 I = Mat4::Identity();
+    const Vec3 trim = kTrimDark * 1.7f;
+    mb.sway = BM_PLASTER;
+    mb.BoxMinMax(I, Vec3(-w / 2, -0.4f, -d / 2), Vec3(w / 2, h, d / 2), wall);
+    mb.BoxMinMax(I, Vec3(-w / 2, h, -d / 2), Vec3(w / 2, h + 0.55f, -d / 2 + 0.3f), wall);
+    mb.BoxMinMax(I, Vec3(-w / 2, h, d / 2 - 0.3f), Vec3(w / 2, h + 0.55f, d / 2), wall);
+    mb.BoxMinMax(I, Vec3(-w / 2, h, -d / 2 + 0.3f), Vec3(-w / 2 + 0.3f, h + 0.55f, d / 2 - 0.3f), wall);
+    mb.BoxMinMax(I, Vec3(w / 2 - 0.3f, h, -d / 2 + 0.3f), Vec3(w / 2, h + 0.55f, d / 2 - 0.3f), wall);
+    mb.sway = BM_TRIM;
+    for (float x = -w / 2 + 0.6f; x < w / 2 - 0.4f; x += 0.95f)
+        mb.Cylinder(Mat4::RotationX(-PI / 2) * T(x, h - 0.35f, -d / 2 + 0.05f), 0.11f, 0.09f, 0.7f, 7, kTimber * 1.1f, true);
+    mb.BoxMinMax(I, Vec3(w / 2 - 0.1f, h - 0.05f, -0.13f), Vec3(w / 2 + 0.7f, h + 0.1f, 0.13f), kTimber);   // canal
+    Door(mb, I, -w * 0.18f, 0.0f, -d / 2, 1.0f, 2.2f, Vec3(0.24f, 0.30f, 0.32f), trim);   // a blue-green door, as the old towns paint them
+    Window(mb, I, w * 0.22f, 1.0f, -d / 2, 0.7f, 0.9f, true, Vec3(0.24f, 0.30f, 0.32f));
+    Window(mb, Mat4::RotationY(-PI / 2), 0, 1.0f, -w / 2, 0.7f, 0.9f, true, trim);
+    if (portal) {
+        const float ze = -d / 2 - 2.2f, ry = 2.7f;
+        for (int i = 0; i < 3; i++) {
+            float x = Lerp(-w / 2 + 0.3f, w / 2 - 0.3f, i * 0.5f);
+            mb.Cylinder(T(x, 0, ze + 0.2f), 0.12f, 0.1f, ry - 0.2f, 8, kTimber * 1.15f, true);
+            mb.BoxMinMax(I, Vec3(x - 0.4f, ry - 0.35f, ze + 0.08f), Vec3(x + 0.4f, ry - 0.18f, ze + 0.32f), kTimber);
+        }
+        mb.BoxMinMax(I, Vec3(-w / 2, ry - 0.18f, ze + 0.06f), Vec3(w / 2, ry, ze + 0.34f), kTimber);
+        mb.sway = BM_BOARDS;
+        mb.BoxMinMax(I, Vec3(-w / 2 - 0.1f, ry, ze - 0.1f), Vec3(w / 2 + 0.1f, ry + 0.08f, -d / 2), kWeathered);
+        mb.sway = BM_PLASTER;
+        mb.BoxMinMax(I, Vec3(-w / 2 - 0.1f, ry + 0.08f, ze - 0.1f), Vec3(w / 2 + 0.1f, ry + 0.18f, -d / 2), wall * 0.85f);
+    }
+    if (horno) {   // beehive oven beside the door
+        mb.sway = BM_PLASTER;
+        Vec3 c(w / 2 + 1.3f, 0, -d / 2 + 1.0f);
+        mb.Cylinder(T(c.x, -0.2f, c.z), 0.95f, 0.95f, 0.65f, 12, wall * 0.95f, true);
+        mb.Ellipsoid(T(c.x, 0.45f, c.z), Vec3(0.85f, 0.75f, 0.85f), 12, 6, wall * 0.95f);
+        mb.sway = 0;
+        mb.BoxMinMax(I, Vec3(c.x - 0.22f, 0.5f, c.z - 0.9f), Vec3(c.x + 0.22f, 0.85f, c.z - 0.6f), Vec3(0.03f, 0.025f, 0.02f));
+    }
+    // a string of red chiles drying by the door
+    mb.sway = 0;
+    for (int k = 0; k < 6; k++) mb.Ellipsoid(T(-w * 0.18f + 0.85f, 2.0f - k * 0.16f, -d / 2 - 0.12f), Vec3(0.06f, 0.09f, 0.06f), 6, 4, Vec3(0.45f, 0.06f, 0.03f));
+    return mb;
+}
+
+// Mission church: whitewashed nave, buttresses, a stepped espadana with two bells over the door (front -z).
+MeshBuilder Mission() {
+    MeshBuilder mb;
+    Mat4 I = Mat4::Identity();
+    const Vec3 wall = kWhitewash;
+    const float w = 10.0f, d = 20.0f, h = 7.0f, fz = -d / 2;
+    mb.sway = BM_STONE;
+    mb.BoxMinMax(I, Vec3(-w / 2 - 0.1f, -0.6f, -d / 2 - 0.1f), Vec3(w / 2 + 0.1f, 0.4f, d / 2 + 0.1f), Vec3(0.5f, 0.44f, 0.38f));
+    mb.BoxMinMax(I, Vec3(-2.2f, -0.4f, fz - 2.2f), Vec3(2.2f, 0.25f, fz), Vec3(0.5f, 0.44f, 0.38f));   // the step
+    mb.sway = BM_PLASTER;
+    mb.BoxMinMax(I, Vec3(-w / 2, 0.4f, -d / 2 + 0.6f), Vec3(w / 2, h, d / 2), wall);
+    mb.BoxMinMax(I, Vec3(-w / 2 + 0.3f, h - 0.2f, -d / 2 + 0.7f), Vec3(w / 2 - 0.3f, h + 0.05f, d / 2 - 0.3f), wall * 0.8f);
+    for (int sx = -1; sx <= 1; sx += 2) {
+        mb.BoxMinMax(I, Vec3(sx > 0 ? w / 2 - 0.3f : -w / 2, h, -d / 2 + 0.6f), Vec3(sx > 0 ? w / 2 : -w / 2 + 0.3f, h + 0.5f, d / 2), wall);
+        for (int k = 0; k < 3; k++) {   // buttresses
+            float z = -d / 2 + 4.5f + k * 6.0f;
+            mb.TaperedBox(T(sx * (w / 2 + 0.45f), 0.4f, z), Vec3(0.55f, 0, 0.7f), Vec3(0.3f, 0, 0.55f), h - 1.2f, wall * 0.97f);
+        }
+    }
+    // the facade and its stepped bell gable
+    mb.BoxMinMax(I, Vec3(-w / 2 - 0.9f, 0.4f, fz), Vec3(w / 2 + 0.9f, h + 1.2f, fz + 0.9f), wall);
+    mb.BoxMinMax(I, Vec3(-3.8f, h + 1.2f, fz), Vec3(3.8f, h + 2.4f, fz + 0.9f), wall);
+    mb.BoxMinMax(I, Vec3(-2.4f, h + 2.4f, fz), Vec3(2.4f, h + 4.4f, fz + 0.9f), wall);
+    mb.BoxMinMax(I, Vec3(-1.0f, h + 4.4f, fz), Vec3(1.0f, h + 5.1f, fz + 0.9f), wall);
+    for (int sx = -1; sx <= 1; sx += 2)   // corner piers
+        mb.BoxMinMax(I, Vec3(sx * (w / 2 + 0.9f) - 0.6f, 0.4f, fz - 0.3f), Vec3(sx * (w / 2 + 0.9f) + 0.6f, h + 1.8f, fz + 0.9f), wall * 1.02f);
+    mb.sway = 0;
+    for (int sx = -1; sx <= 1; sx += 2) {   // bell openings, and the bells hanging in them
+        float bx = sx * 1.15f;
+        mb.BoxMinMax(I, Vec3(bx - 0.5f, h + 2.7f, fz - 0.01f), Vec3(bx + 0.5f, h + 4.0f, fz + 0.9f), Vec3(0.03f, 0.025f, 0.02f));
+        mb.Cone(Mat4::RotationX(PI) * T(bx, h + 3.85f, fz + 0.45f), 0.34f, 0.65f, 12, Vec3(0.5f, 0.38f, 0.16f));
+    }
+    mb.sway = BM_TRIM;
+    mb.BoxMinMax(I, Vec3(-0.06f, h + 5.1f, fz + 0.39f), Vec3(0.06f, h + 6.4f, fz + 0.51f), kTimber);   // cross
+    mb.BoxMinMax(I, Vec3(-0.42f, h + 5.85f, fz + 0.39f), Vec3(0.42f, h + 5.97f, fz + 0.51f), kTimber);
+    mb.sway = 0;
+    mb.Cylinder(Mat4::RotationX(-PI / 2) * T(0, h - 1.0f, fz + 0.02f), 0.55f, 0.55f, 0.05f, 16, Vec3(0.03f, 0.03f, 0.035f), true);   // choir window
+    Door(mb, I, -0.62f, 0.25f, fz, 1.2f, 3.3f, kTimber * 0.9f, kTimber * 0.7f);
+    Door(mb, I, 0.62f, 0.25f, fz, 1.2f, 3.3f, kTimber * 0.9f, kTimber * 0.7f);
+    mb.sway = BM_TRIM;   // vigas along the nave
+    for (float z = -d / 2 + 1.5f; z < d / 2 - 0.5f; z += 1.2f)
+        for (int sx = -1; sx <= 1; sx += 2) mb.Cylinder(Mat4::RotationZ(sx > 0 ? -PI / 2 : PI / 2) * T(sx * (w / 2 - 0.05f), h - 0.5f, z), 0.12f, 0.1f, 0.7f, 7, kTimber * 1.1f, true);
+    for (int i = 0; i < 3; i++) {
+        float z = -d / 2 + 3.0f + i * 6.0f;
+        Window(mb, Mat4::RotationY(-PI / 2), z, 2.6f, -w / 2, 0.8f, 1.6f, true, kTimber);
+        Window(mb, Mat4::RotationY(PI / 2), -z, 2.6f, -w / 2, 0.8f, 1.6f, true, kTimber);
+    }
+    mb.sway = 0;
+    return mb;
+}
+}  // namespace
+
+void World::BuildLandmarkMeshes(Renderer& r) {
+    Rng rng(seed * 53 + 11);
+    MeshBuilder mb;
+    m.headframe = r.AddMesh(Headframe(), "headframe");
+    m.hoistHouse = m.headframe;
+    m.oreBin = r.AddMesh(OreBin(), "ore bin");
+    m.rails = r.AddMesh(Rails(), "rails");
+    m.oreCart = r.AddMesh(OreCart(), "ore cart");
+    mb.Clear();
+    mb.Icosphere(T(0, -1.2f, 0), 1.0f, 2, Vec3(0.30f, 0.28f, 0.27f), 0.08f, &rng, Vec3(10, 4.2f, 7.5f));      // grey waste rock
+    mb.Icosphere(T(5.5f, -0.6f, 2.0f), 1.0f, 1, Vec3(0.36f, 0.24f, 0.17f), 0.12f, &rng, Vec3(4.5f, 2.4f, 4));  // fresh, rust-stained dump
+    m.tailings = r.AddMesh(mb, "tailings");
+    m.sawmill = r.AddMesh(Sawmill(), "sawmill");
+    m.lumber = r.AddMesh(LumberStack(), "lumber");
+    m.logDeck = r.AddMesh(LogDeck(), "log deck");
+    mb.Clear();
+    mb.Cone(Mat4::Identity(), 2.6f, 1.9f, 14, Vec3(0.6f, 0.48f, 0.3f), 0.12f, &rng);
+    m.sawdust = r.AddMesh(mb, "sawdust");
+    m.elevator = r.AddMesh(Elevator("RIVERBEND GRAIN"), "elevator");
+    m.dock = r.AddMesh(Dock(), "dock");
+    m.ferry = r.AddMesh(Ferry(), "ferry");
+    m.chute = r.AddMesh(Chute(), "chute");
+    m.adobeSaloon = r.AddMesh(AdobeWalkIn(12, 16, 5.2f, kAdobe, Vec3(0.36f, 0.08f, 0.06f), "CANTINA", false, INT_SALOON), "adobe saloon");
+    m.adobeStore = r.AddMesh(AdobeWalkIn(9, 12, 4.4f, kAdobeLight, Vec3(0.10f, 0.22f, 0.24f), "TRADING POST", false, INT_STORE), "adobe store");
+    m.adobeSheriff = r.AddMesh(AdobeWalkIn(8, 10, 4.2f, kAdobeRose, Vec3(0.12f, 0.12f, 0.2f), "SHERIFF", false, INT_SHERIFF), "adobe sheriff");
+    m.adobeHotel = r.AddMesh(AdobeWalkIn(11, 14, 7.8f, kAdobeLight, Vec3(0.3f, 0.18f, 0.08f), "ADOBE HOUSE HOTEL", true, INT_HOTEL), "adobe hotel");
+    m.adobeHouse[0] = r.AddMesh(AdobeHouse(7, 6, 3.4f, kAdobeRose, true, false), "adobe house");
+    m.adobeHouse[1] = r.AddMesh(AdobeHouse(8, 7, 3.6f, kAdobe, false, true), "adobe house2");
+    m.mission = r.AddMesh(Mission(), "mission");
 }

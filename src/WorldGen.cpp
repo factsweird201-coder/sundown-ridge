@@ -202,7 +202,7 @@ void World::ChooseTownSites() {
         {"Riverbend", "Riverbend Dry Goods", "The Paddlewheel", "Bend House Hotel", Vec2(-1350, -120), 3, 300, 330, 0},
         {"Whitepine", "Whitepine Outfitters", "The Frozen Spur", "Summit House", passEnd, 4, 90, 900, 1},
         {"Sweetwater", "Sweetwater Provisions", "The Golden Calf", "Sweetwater Inn", Vec2(2500, 650), 0, 320, 380, 0},
-        {"Bitter Springs", "Bitter Springs Trading Post", "The Sidewinder", "Adobe House", Vec2(1150, -2750), 1, 320, 380, 2},
+        {"Bitter Springs", "Bitter Springs Trading Post", "The Sidewinder", "Adobe House", Vec2(1150, -2750), 5, 320, 380, 2},
     };
     Rng rng(seed * 7 + 3);
     for (const Def& d : defs) {
@@ -223,6 +223,8 @@ void World::ChooseTownSites() {
         }
         Town T; T.name = d.name; T.store = d.store; T.saloon = d.saloon; T.hotel = d.hotel; T.theme = d.theme;
         T.center = best; T.radius = 115; T.halfLen = 80;
+        const float streets[] = {12.0f, 8.0f, 9.0f, 10.0f, 7.0f, 15.0f};   // cattle-drive wide .. snowbound narrow; the adobe plaza
+        T.street = streets[d.theme];
         Vec3 fromC = towns[std::min((size_t)d.from, towns.size() - 1)].center;
         Vec2 dir = Normalize(Vec2(best.x - fromC.x, best.z - fromC.z));   // the street lines up with the road in
         if (d.theme == 4) dir = Normalize(passEnd - PassPoint(0.93f));
@@ -232,64 +234,104 @@ void World::ChooseTownSites() {
     }
 }
 
-// A small town: one street of false fronts, a sheriff, a few homes, its own livery and bounty board.
+// an invisible solid box, (lx, lz) in the frame of origin/yaw (front = -z), for the meshes that are not one simple box
+void World::AddCollider(const Vec3& o, float yaw, float lx, float lz, float hx, float hz, float height) {
+    float c = cosf(yaw), sn = sinf(yaw);
+    Prop q; q.mesh = -1; q.kind = PK_BUILDING; q.yaw = yaw; q.box = Vec2(hx, hz); q.height = height; q.bound = std::max(hx, hz);
+    q.pos = Vec3(o.x + lx * c + lz * sn, o.y, o.z - lx * sn + lz * c); q.drawDist = 0;
+    AddProp(q);
+}
+
+// A small town. No two alike: each has its own street (a cattle-drive avenue in Sweetwater, a narrow
+// track in Whitepine, a plaza in Bitter Springs), its own buildings and paint, and the trade it lives on
+// (PlaceLandmarks). Its livery and bounty board are always where the sheriff and stable stand.
 void World::PlaceSmallTown(Rng& rng, int t) {
     Town& T = towns[t];
+    // The layout draws on a generator of its own. The world's generator is advanced exactly as the old
+    // one-street layout advanced it, so every camp, homestead and tree placed after the towns stays put.
+    Rng lr(seed * 977u + (u32)t * 131u);
+    for (int i = 0; i < 73; i++) rng.F();
+    const float S = T.street;
     Vec3 A(cosf(T.yaw), 0, -sinf(T.yaw)), N(sinf(T.yaw), 0, cosf(T.yaw));
     auto at = [&](float along, float side) { return TownAt(t, along, side); };
-    auto building = [&](int mesh, float along, int sideSign, float w, float d, float h, int interior) {
-        float off = 9.0f + 2.8f + d * 0.5f;
+    Vec3 paint(1);   // the town's paint and weathering, multiplied into every building
+    auto building = [&](int mesh, float along, int sideSign, float w, float d, float h, int interior, float setback = 0, float yawJ = 0, Vec3 tint = Vec3(-1)) {
+        float off = S + 2.8f + d * 0.5f + setback;
         Vec3 p = at(along, sideSign * off);
         Vec2 face = Vec2(-N.x * sideSign, -N.z * sideSign);
-        Prop pr; pr.mesh = mesh; pr.pos = p; pr.yaw = FaceYaw(face); pr.kind = PK_BUILDING; pr.material = mesh == m.stable ? MAT_WOOD : MAT_BUILDING;
+        Prop pr; pr.mesh = mesh; pr.pos = p; pr.yaw = FaceYaw(face) + yawJ; pr.kind = PK_BUILDING; pr.material = mesh == m.stable ? MAT_WOOD : MAT_BUILDING;
+        pr.tint = tint.x < 0 ? paint : tint;
         pr.box = Vec2(w * 0.5f + 0.2f, d * 0.5f + 0.2f); pr.height = h + 2; pr.drawDist = 2600; pr.bound = std::max(w, d) * 0.8f + h;
         if (mesh == m.stable) AddOpenShed(pr);
         else if (interior) AddWalkIn(pr, interior, w, d, h);
-        else AddProp(pr);
+        else { AddProp(pr); ClearGround(p, pr.yaw, w * 0.5f + 2.0f, d * 0.5f + 2.0f); }
         return p;
     };
     auto prop = [&](int mesh, Vec3 p, float yaw, float collide, PropKind k, float dd = 500, float mat = MAT_WOOD) {
         Prop pr; pr.mesh = mesh; pr.pos = p; pr.yaw = yaw; pr.collide = collide; pr.kind = k; pr.drawDist = dd; pr.material = mat; pr.height = 3; pr.bound = 3;
         AddProp(pr);
     };
-    struct B { int mesh; float along; int side; float w, d, h; int interior; };
+    struct B { int mesh; float along; int side; float w, d, h; int interior; float setback, yawJ; Vec3 tint; };
+    const Vec3 dflt(-1), cream(1.14f, 1.06f, 0.86f), sky(0.86f, 0.98f, 1.12f), sage(0.94f, 1.06f, 0.9f), rose(1.1f, 0.92f, 0.88f);
     std::vector<B> list;
     switch (T.theme) {
-    case 1:   // Copper Gulch: dusty, a bank for the assay money, cabins for the miners
-        list = {{m.saloon, -36, 1, 12, 16, 8, INT_SALOON}, {m.store, -10, 1, 9, 12, 5, INT_STORE}, {m.bank, 14, 1, 9, 11, 5, INT_BANK},
-                {m.house[0], 38, 1, 7, 6, 4, INT_CABIN}, {m.house[0], 56, 1, 7, 6, 4, INT_CABIN},
-                {m.sheriff, -34, -1, 8, 10, 5, INT_SHERIFF}, {m.hotel, -8, -1, 11, 14, 8, INT_HOTEL}, {m.stable, 20, -1, 13, 7, 4, 0},
-                {m.house[0], 44, -1, 7, 6, 4, INT_CABIN}};
+    case 1:   // Copper Gulch: a dusty mining camp; buildings shoved in where they'd fit, cabins up the slope toward the mine
+        paint = Vec3(1.06f, 0.96f, 0.86f);
+        list = {{m.saloon, -40, 1, 12, 16, 8, INT_SALOON, 0, 0, dflt}, {m.store, -15, 1, 9, 12, 5, INT_STORE, 1.2f, 0.03f, dflt},
+                {m.bank, 8, 1, 9, 11, 5, INT_BANK, 0, 0, dflt},
+                {m.house[0], 30, 1, 7, 6, 4, INT_CABIN, 3.5f, 0.12f, dflt}, {m.house[0], 46, 1, 7, 6, 4, INT_CABIN, 8, -0.2f, dflt},
+                {m.sheriff, -38, -1, 8, 10, 5, INT_SHERIFF, 0, 0, dflt}, {m.hotel, -14, -1, 11, 14, 8, INT_HOTEL, 0.8f, -0.02f, dflt},
+                {m.stable, 14, -1, 13, 7, 4, 0, 0, 0, dflt},
+                {m.house[0], 38, -1, 7, 6, 4, INT_CABIN, 2.5f, 0.1f, dflt}, {m.house[0], 54, -1, 7, 6, 4, INT_CABIN, 6, -0.15f, dflt}};
         break;
-    case 2:   // Elk Pass: a timber town with a church at the head of the street
-        list = {{m.saloon, -40, 1, 12, 16, 8, INT_SALOON}, {m.store, -14, 1, 9, 12, 5, INT_STORE}, {m.house[0], 8, 1, 7, 6, 4, INT_CABIN},
-                {m.house[1], 28, 1, 9, 7, 4, INT_HOUSE},
-                {m.sheriff, -38, -1, 8, 10, 5, INT_SHERIFF}, {m.hotel, -12, -1, 11, 14, 8, INT_HOTEL}, {m.stable, 14, -1, 13, 7, 4, 0},
-                {m.house[0], 36, -1, 7, 6, 4, INT_CABIN}};
+    case 2:   // Elk Pass: a timber town of logs and rough boards, a church at the head of the street, the mill at its foot
+        paint = Vec3(0.9f, 0.88f, 0.86f);
+        list = {{m.saloon, -40, 1, 12, 16, 8, INT_SALOON, 0, 0, dflt}, {m.store, -16, 1, 9, 12, 5, INT_STORE, 0.6f, 0, dflt},
+                {m.cabin, 4, 1, 6, 5, 5, INT_CABIN, 1.5f, 0.06f, dflt}, {m.house[1], 22, 1, 9, 7, 4, INT_HOUSE, 0.5f, 0, sage},
+                {m.sheriff, -38, -1, 8, 10, 5, INT_SHERIFF, 0, 0, dflt}, {m.hotel, -14, -1, 11, 14, 8, INT_HOTEL, 0, 0, dflt},
+                {m.stable, 12, -1, 13, 7, 4, 0, 0, 0, dflt},
+                {m.cabin, 32, -1, 6, 5, 5, INT_CABIN, 2, -0.08f, dflt}, {m.cabin, 46, -1, 6, 5, 5, INT_CABIN, 4, 0.1f, dflt}};
         break;
-    case 4:   // Whitepine: a snowbound silver camp of log cabins at the top of the high road
-        list = {{m.saloon, -36, 1, 12, 16, 8, INT_SALOON}, {m.store, -10, 1, 9, 12, 5, INT_STORE}, {m.cabin, 10, 1, 6, 5, 5, INT_CABIN},
-                {m.cabin, 26, 1, 6, 5, 5, INT_CABIN}, {m.cabin, 42, 1, 6, 5, 5, INT_CABIN},
-                {m.sheriff, -34, -1, 8, 10, 5, INT_SHERIFF}, {m.hotel, -8, -1, 11, 14, 8, INT_HOTEL}, {m.stable, 18, -1, 13, 7, 4, 0},
-                {m.cabin, 38, -1, 6, 5, 5, INT_CABIN}, {m.cabin, 54, -1, 6, 5, 5, INT_CABIN}};
+    case 4:   // Whitepine: a snowbound silver camp, log cabins wherever the drifts allowed, a small mine above
+        paint = Vec3(0.9f, 0.92f, 0.98f);
+        list = {{m.saloon, -34, 1, 12, 16, 8, INT_SALOON, 0, 0, dflt}, {m.store, -10, 1, 9, 12, 5, INT_STORE, 0.5f, 0, dflt},
+                {m.cabin, 10, 1, 6, 5, 5, INT_CABIN, 1, 0.08f, dflt}, {m.cabin, 24, 1, 6, 5, 5, INT_CABIN, 4, -0.12f, dflt},
+                {m.cabin, 38, 1, 6, 5, 5, INT_CABIN, 2, 0.2f, dflt},
+                {m.sheriff, -32, -1, 8, 10, 5, INT_SHERIFF, 0, 0, dflt}, {m.hotel, -8, -1, 11, 14, 8, INT_HOTEL, 0.5f, 0, dflt},
+                {m.stable, 16, -1, 13, 7, 4, 0, 0, 0, dflt},
+                {m.cabin, 34, -1, 6, 5, 5, INT_CABIN, 3, -0.1f, dflt}, {m.cabin, 48, -1, 6, 5, 5, INT_CABIN, 7, 0.18f, dflt},
+                {m.cabin, -56, -1, 6, 5, 5, INT_CABIN, 5, 0.1f, dflt}};
         break;
-    case 0:   // Sweetwater: cattle money, a bank, painted houses and a white church
-        list = {{m.saloon, -38, 1, 12, 16, 8, INT_SALOON}, {m.store, -12, 1, 9, 12, 5, INT_STORE}, {m.bank, 12, 1, 9, 11, 5, INT_BANK},
-                {m.house[1], 34, 1, 9, 7, 4, INT_HOUSE}, {m.house[0], 50, 1, 7, 6, 4, INT_HOUSE},
-                {m.sheriff, -36, -1, 8, 10, 5, INT_SHERIFF}, {m.hotel, -10, -1, 11, 14, 8, INT_HOTEL}, {m.stable, 16, -1, 13, 7, 4, 0},
-                {m.house[1], 40, -1, 9, 7, 4, INT_HOUSE}, {m.barn, -62, -1, 12, 16, 9, INT_BARN}};
+    case 0:   // Sweetwater: cattle money on a wide drive street, painted houses, a bank and a white church; the stockyard behind
+        list = {{m.saloon, -38, 1, 12, 16, 8, INT_SALOON, 0, 0, dflt}, {m.store, -12, 1, 9, 12, 5, INT_STORE, 0, 0, dflt},
+                {m.bank, 12, 1, 9, 11, 5, INT_BANK, 0, 0, dflt},
+                {m.house[1], 32, 1, 9, 7, 4, INT_HOUSE, 2, 0, cream}, {m.house[1], 48, 1, 9, 7, 4, INT_HOUSE, 2, 0, sky},
+                {m.sheriff, -36, -1, 8, 10, 5, INT_SHERIFF, 0, 0, dflt}, {m.hotel, -10, -1, 11, 14, 8, INT_HOTEL, 0, 0, dflt},
+                {m.stable, 16, -1, 13, 7, 4, 0, 0, 0, dflt},
+                {m.house[1], 38, -1, 9, 7, 4, INT_HOUSE, 2, 0, rose}, {m.barn, -62, -1, 12, 16, 9, INT_BARN, 0, 0, dflt}};
         break;
-    default:  // Riverbend: farm country, a barn and painted houses
-        list = {{m.saloon, -38, 1, 12, 16, 8, INT_SALOON}, {m.store, -12, 1, 9, 12, 5, INT_STORE}, {m.bank, 12, 1, 9, 11, 5, INT_BANK},
-                {m.house[1], 36, 1, 9, 7, 4, INT_HOUSE},
-                {m.sheriff, -36, -1, 8, 10, 5, INT_SHERIFF}, {m.hotel, -10, -1, 11, 14, 8, INT_HOTEL}, {m.stable, 16, -1, 13, 7, 4, 0},
-                {m.house[1], 40, -1, 9, 7, 4, INT_HOUSE}, {m.barn, 64, -1, 12, 16, 9, INT_BARN}};
+    case 5:   // Bitter Springs: adobe round a plaza, the mission at its head, a few homes out along the road
+        list = {{m.adobeStore, -22, 1, 9, 12, 4.4f, INT_STORE, 0, 0, dflt}, {m.adobeSaloon, -2, 1, 12, 16, 5.2f, INT_SALOON, 0, 0, dflt},
+                {m.adobeHouse[1], 16, 1, 8, 7, 3.6f, 0, 0, 0, dflt},
+                {m.adobeSheriff, -22, -1, 8, 10, 4.2f, INT_SHERIFF, 0, 0, dflt}, {m.adobeHotel, -4, -1, 11, 14, 7.8f, INT_HOTEL, 0, 0, dflt},
+                {m.stable, 16, -1, 13, 7, 4, 0, 0, 0, dflt},
+                {m.adobeHouse[0], -46, 1, 7, 6, 3.4f, 0, -7, 0.06f, dflt}, {m.adobeHouse[1], -52, -1, 8, 7, 3.6f, 0, -6, -0.1f, dflt},
+                {m.adobeHouse[0], -68, 1, 7, 6, 3.4f, 0, -4, -0.12f, rose}, {m.adobeHouse[0], -70, -1, 7, 6, 3.4f, 0, -5, 0.15f, dflt},
+                {m.adobeHouse[1], 34, 1, 8, 7, 3.6f, 0, 3, -0.08f, rose}};
+        break;
+    default:  // Riverbend: farm country by the river, painted houses, a barn and the grain elevator
+        paint = Vec3(1.04f, 1.0f, 0.95f);
+        list = {{m.saloon, -38, 1, 12, 16, 8, INT_SALOON, 0, 0, dflt}, {m.store, -12, 1, 9, 12, 5, INT_STORE, 0, 0, dflt},
+                {m.bank, 12, 1, 9, 11, 5, INT_BANK, 0, 0, dflt}, {m.house[1], 36, 1, 9, 7, 4, INT_HOUSE, 1, 0, cream},
+                {m.sheriff, -36, -1, 8, 10, 5, INT_SHERIFF, 0, 0, dflt}, {m.hotel, -10, -1, 11, 14, 8, INT_HOTEL, 0, 0, dflt},
+                {m.stable, 16, -1, 13, 7, 4, 0, 0, 0, dflt},
+                {m.house[1], 40, -1, 9, 7, 4, INT_HOUSE, 1, 0, sage}, {m.barn, 64, -1, 12, 16, 9, INT_BARN, 0, 0, dflt}};
         break;
     }
     float boardAlong = 0, stableAlong = 0;
     for (auto& b : list) {
-        building(b.mesh, b.along, b.side, b.w, b.d, b.h, b.interior);
-        if (b.mesh == m.sheriff) boardAlong = b.along;
+        building(b.mesh, b.along, b.side, b.w, b.d, b.h, b.interior, b.setback, b.yawJ, b.tint);
+        if (b.mesh == m.sheriff || b.mesh == m.adobeSheriff) boardAlong = b.along;
         if (b.mesh == m.stable) stableAlong = b.along;
     }
     if (T.theme == 2 || T.theme == 0) {   // church facing back down the street
@@ -299,25 +341,219 @@ void World::PlaceSmallTown(Rng& rng, int t) {
         AddWalkIn(pr, INT_CHURCH, 10, 18, 12);
     }
     float streetYaw = FaceYaw(Vec2(A.x, A.z));
-    prop(m.bounty, at(boardAlong, -9.5f), streetYaw + PI * 0.5f + PI, 0.4f, PK_SMALL, 600);
-    T.board = at(boardAlong, -8.2f); T.stable = at(stableAlong, -10.6f);
+    prop(m.bounty, at(boardAlong, -(S + 0.5f)), streetYaw + PI * 0.5f + PI, 0.4f, PK_SMALL, 600);
+    T.board = at(boardAlong, -(S - 0.8f)); T.stable = at(stableAlong, -(S + 1.6f));
     places.push_back({T.name, T.center, T.radius, 0});
-    if (T.theme == 1) { Prop pr; pr.mesh = m.waterTower; pr.pos = at(-20, 34); pr.collide = 2.6f; pr.height = 12; pr.kind = PK_BUILDING; pr.drawDist = 3000; pr.bound = 12; pr.material = MAT_WOOD; AddProp(pr); }
-    if (T.theme == 3) { Prop pr; pr.mesh = m.windmillBase; pr.pos = at(4, 36); pr.collide = 1.8f; pr.height = 10; pr.kind = PK_BUILDING; pr.drawDist = 2600; pr.bound = 12; pr.material = MAT_METAL; AddProp(pr); }
-    for (float a = -60; a <= 60; a += 24) {
-        prop(m.lamp, at(a, 9.6f), FaceYaw(Vec2(-N.x, -N.z)), 0.15f, PK_SMALL, 700);
-        prop(m.lamp, at(a + 12, -9.6f), FaceYaw(Vec2(N.x, N.z)), 0.15f, PK_SMALL, 700);
-    }
+    PlaceLandmarks(lr, t);
+    // street furniture: lamps along the boardwalks (fewer in the camps), barrels and crates, troughs, hitches
+    const bool plaza = T.theme == 5, camp = T.theme == 1 || T.theme == 4;
+    const float a0 = plaza ? -30.0f : -60.0f, a1 = plaza ? 22.0f : 60.0f, lampStep = camp ? 36.0f : 24.0f;
+    if (plaza) {   // in the gaps between the portals, and either side of the mission steps
+        const Vec2 lamps[] = {{-13, S + 0.6f}, {8, S + 0.6f}, {-13, -(S + 0.6f)}, {5.5f, -(S + 0.6f)}, {23, 8}, {23, -8}};
+        for (const Vec2& l : lamps) prop(m.lamp, at(l.x, l.y), FaceYaw(l.y > 0 ? Vec2(-N.x, -N.z) : Vec2(N.x, N.z)), 0.15f, PK_SMALL, 700);
+    } else
+        for (float a = a0; a <= a1; a += lampStep) {
+            prop(m.lamp, at(a, S + 0.6f), FaceYaw(Vec2(-N.x, -N.z)), 0.15f, PK_SMALL, 700);
+            prop(m.lamp, at(a + lampStep * 0.5f, -(S + 0.6f)), FaceYaw(Vec2(N.x, N.z)), 0.15f, PK_SMALL, 700);
+        }
     for (int i = 0; i < 14; i++) {
-        int sd = rng.Chance(0.5f) ? 1 : -1;
-        prop(rng.Chance(0.55f) ? m.barrel : m.crate, at(rng.Range(-60, 60), sd * rng.Range(10.2f, 11.2f)), rng.Range(0, TAU), 0.45f, PK_SMALL, 350);
+        int sd = lr.Chance(0.5f) ? 1 : -1;
+        int mesh = lr.Chance(0.55f) ? m.barrel : m.crate;
+        float a = lr.Range(a0, a1), s = sd * lr.Range(S + 1.2f, S + 2.2f);
+        prop(mesh, at(a, s), lr.Range(0, TAU), 0.45f, PK_SMALL, 350);
     }
-    for (int i = 0; i < 2; i++) prop(m.trough, at(-30 + i * 46.0f, (i & 1) ? 7.8f : -7.8f), streetYaw, 0.8f, PK_SMALL, 400);
-    for (int i = 0; i < 3; i++) prop(m.hitchPost, at(-26 + i * 30.0f, (i & 1) ? -8.4f : 8.4f), streetYaw, 0, PK_SMALL, 400);
-    prop(m.wagon, at(rng.Range(-50, 50), rng.Chance(0.5f) ? 5.0f : -5.0f), streetYaw + rng.Range(-0.3f, 0.3f), 1.6f, PK_SMALL, 900);
-    for (int i = 0; i < 2; i++) prop(m.bench, at(-20 + i * 36.0f, i & 1 ? 12.4f : -12.4f), FaceYaw(Vec2((i & 1 ? -1 : 1) * N.x, (i & 1 ? -1 : 1) * N.z)), 0, PK_SMALL, 300);
-    prop(m.signpost, at(-T.halfLen + 6, 11), streetYaw, 0.2f, PK_SMALL, 500);
-    prop(m.well, at(T.theme == 2 ? 50 : 72, 0), 0, 1.0f, PK_SMALL, 900, MAT_ROCK);
+    if (plaza) {   // the plaza: a well in the middle, benches round it, a trough for the horses by the cantina
+        prop(m.well, at(0, 0), 0, 1.0f, PK_SMALL, 900, MAT_ROCK);
+        for (int i = 0; i < 4; i++) {
+            float ang = i * PI * 0.5f + 0.4f;
+            Vec3 d = A * cosf(ang) + N * sinf(ang);
+            prop(m.bench, at(cosf(ang) * 5.5f, sinf(ang) * 5.5f), FaceYaw(Vec2(d.x, d.z)), 0, PK_SMALL, 300);
+        }
+        prop(m.trough, at(-2, S - 2.0f), streetYaw, 0.8f, PK_SMALL, 400);
+        prop(m.trough, at(-22, -(S - 2.0f)), streetYaw, 0.8f, PK_SMALL, 400);
+        for (int i = 0; i < 2; i++) prop(m.hitchPost, at(-12 + i * 20.0f, (i & 1) ? -(S - 0.6f) : S - 0.6f), streetYaw, 0, PK_SMALL, 400);
+    } else {
+        for (int i = 0; i < 2; i++) prop(m.trough, at(-30 + i * 46.0f, (i & 1) ? S - 1.2f : -(S - 1.2f)), streetYaw, 0.8f, PK_SMALL, 400);
+        for (int i = 0; i < 3; i++) prop(m.hitchPost, at(-26 + i * 30.0f, (i & 1) ? -(S - 0.6f) : S - 0.6f), streetYaw, 0, PK_SMALL, 400);
+        for (int i = 0; i < 2; i++) prop(m.bench, at(-20 + i * 36.0f, i & 1 ? S + 3.4f : -(S + 3.4f)), FaceYaw(Vec2((i & 1 ? -1 : 1) * N.x, (i & 1 ? -1 : 1) * N.z)), 0, PK_SMALL, 300);
+        // the well: clear of the church (Elk Pass, Sweetwater) and of the mine track (Copper Gulch)
+        prop(m.well, at(T.theme == 2 || T.theme == 0 ? 50 : 72, 0), 0, 1.0f, PK_SMALL, 900, MAT_ROCK);   // clear of the churches at 68
+    }
+    float wa = lr.Range(-50, 50), ws = lr.Chance(0.5f) ? S - 4 : -(S - 4), wy = lr.Range(-0.3f, 0.3f);
+    if (!plaza && T.theme != 1 && T.theme != 3) prop(m.wagon, at(wa, ws), streetYaw + wy, 1.6f, PK_SMALL, 900);   // Copper Gulch and Riverbend park theirs at the ore bin and the elevator
+    prop(m.signpost, at(-T.halfLen + 6, S + 2), streetYaw, 0.2f, PK_SMALL, 500);
+}
+
+// What each town lives on. Landmark meshes are drawn whole; collision is a few boxes round their solid parts.
+void World::PlaceLandmarks(Rng& lr, int t) {
+    Town& T = towns[t];
+    const float S = T.street;
+    Vec3 A(cosf(T.yaw), 0, -sinf(T.yaw)), N(sinf(T.yaw), 0, cosf(T.yaw));
+    auto at = [&](float along, float side) { return TownAt(t, along, side); };
+    const float streetYaw = FaceYaw(Vec2(A.x, A.z));
+    const float toStreetN = FaceYaw(Vec2(-N.x, -N.z)), toStreetS = FaceYaw(Vec2(N.x, N.z));   // fronts facing the street from the north / south side
+    auto place = [&](int mesh, Vec3 p, float yaw, float bound, float dd = 2600, float mat = MAT_BUILDING, float scale = 1, Vec3 tint = Vec3(1)) {
+        Prop pr; pr.mesh = mesh; pr.pos = p; pr.yaw = yaw; pr.kind = PK_BUILDING; pr.material = mat; pr.drawDist = dd; pr.bound = bound * scale;
+        pr.height = bound; pr.scale = scale; pr.tint = tint;
+        AddProp(pr);
+        return p;
+    };
+    auto small = [&](int mesh, Vec3 p, float yaw, float collide, float dd = 500, float mat = MAT_WOOD) {
+        Prop pr; pr.mesh = mesh; pr.pos = p; pr.yaw = yaw; pr.collide = collide; pr.kind = PK_SMALL; pr.drawDist = dd; pr.material = mat; pr.height = 3; pr.bound = 3;
+        AddProp(pr);
+    };
+    // a mine: headframe over the shaft, track down to the ore bin, carts, tailings below
+    auto mine = [&](float along, float side, float scale, Vec2 binAt, Vec2 tailAt) {
+        Vec3 hp = at(along, side);
+        place(m.headframe, hp, toStreetN, 22, 3200, MAT_BUILDING, scale);
+        AddCollider(hp, toStreetN, 0, 0, 2.3f * scale, 2.3f * scale, 4);                       // the collar
+        AddCollider(hp, toStreetN, 0, 13.6f * scale, 3.6f * scale, 3.1f * scale, 6);            // hoist house
+        for (int sx = -1; sx <= 1; sx += 2) AddCollider(hp, toStreetN, sx * 1.7f * scale, 8.0f * scale, 0.25f, 1.6f * scale, 4);   // back legs
+        ClearGround(hp, toStreetN, 4.5f * scale, 18 * scale);
+        float trackSide = side - 2.4f * scale - 6.0f;   // 12 m of track from the collar toward the street
+        Vec3 rp = at(along, trackSide);
+        small(m.rails, rp, toStreetN, 0, 600, MAT_BUILDING);
+        Vec3 c1 = at(along, trackSide + 3.2f); c1.y = rp.y + 0.22f;
+        Vec3 c2 = at(along, trackSide - 3.6f); c2.y = rp.y + 0.22f;
+        small(m.oreCart, c1, toStreetN, 0.75f, 600, MAT_BUILDING);
+        small(m.oreCart, c2, toStreetN + 0.05f, 0.75f, 600, MAT_BUILDING);
+        Vec3 bp = at(binAt.x, binAt.y);
+        place(m.oreBin, bp, toStreetN, 8, 2600);
+        AddCollider(bp, toStreetN, 0, 0, 2.6f, 2.1f, 6.5f);
+        ClearGround(bp, toStreetN, 3.5f, 5.5f);
+        place(m.tailings, at(tailAt.x, tailAt.y), lr.Range(0, TAU), 14, 3200, MAT_ROCK, scale);
+        return bp;
+    };
+    switch (T.theme) {
+    case 1: {   // Copper Gulch: the Gulch mine at the head of the street, ore wagons waiting under the bin chute; tents for the newcomers
+        Vec3 bp = mine(64, 40, 1.0f, Vec2(57, 22), Vec2(84, 36));
+        Vec3 wp = at(57, 14.5f); (void)bp;
+        small(m.wagon, wp, streetYaw + 0.05f, 1.6f, 900);
+        { Prop pr; pr.mesh = m.waterTower; pr.pos = at(-26, 34); pr.collide = 2.6f; pr.height = 12; pr.kind = PK_BUILDING; pr.drawDist = 3000; pr.bound = 12; pr.material = MAT_WOOD; AddProp(pr); }
+        const Vec2 tents[] = {{-62, -28}, {-54, -36}, {-70, -38}, {-60, -46}};
+        for (const Vec2& tp : tents) small(m.tent, at(tp.x, tp.y), streetYaw + lr.Range(-0.6f, 0.6f) + PI * 0.5f, 1.8f, 600);
+        small(m.campfire, at(-62, -38), 0, 0, 400, MAT_ROCK);
+        for (int i = 0; i < 5; i++) {
+            int mesh = lr.Chance(0.5f) ? m.crate : m.barrel;
+            float a = lr.Range(61, 68), s = lr.Range(S + 2, S + 6);
+            small(mesh, at(a, s), lr.Range(0, TAU), 0.45f, 350);
+        }
+        break;
+    }
+    case 2: {   // Elk Pass: the sawmill at the foot of the street, log decks waiting, lumber stacked to season
+        Vec3 sp = at(-66, S + 2.8f + 16.5f);   // the mill's front 4.5 m in from its centre, behind the north row's line
+        place(m.sawmill, sp, toStreetN, 16, 3000);
+        for (float x = -10; x <= 10.01f; x += 4.0f)
+            for (int sz = -1; sz <= 1; sz += 2) AddCollider(sp, toStreetN, x, sz * 4.5f, 0.3f, 0.3f, 4.2f);   // posts
+        AddCollider(sp, toStreetN, 0, 7.0f, 2.8f, 1.5f, 3.5f);   // boiler
+        AddCollider(sp, toStreetN, -3.5f, 0, 3.2f, 1.0f, 1.8f);   // carriage and log
+        ClearGround(sp, toStreetN, 11.5f, 9.0f);
+        const Vec2 decks[] = {{-72, S + 12}, {-61, S + 13.5f}, {-74, -(S + 13)}};
+        for (const Vec2& d : decks) {
+            Vec3 p = at(d.x, d.y);
+            place(m.logDeck, p, toStreetN + lr.Range(-0.06f, 0.06f), 5, 1200);
+            AddCollider(p, toStreetN, 0, 0, 3.5f, 1.5f, 2.6f);
+        }
+        const Vec2 stacks[] = {{-49, S + 24}, {-49, S + 28.5f}, {-43, S + 26}};
+        for (const Vec2& d : stacks) {
+            Vec3 p = at(d.x, d.y);
+            place(m.lumber, p, toStreetN + lr.Range(-0.05f, 0.05f), 4, 1200);
+            AddCollider(p, toStreetN, 0, 0, 2.1f, 1.35f, 1.4f);
+        }
+        place(m.sawdust, at(-84, S + 30), lr.Range(0, TAU), 4, 1600, MAT_ROCK);
+        break;
+    }
+    case 3: {   // Riverbend: the grain elevator by the road in, and the ferry landing where the river comes close
+        Vec3 ep = at(-62, S + 2.8f + 3.4f + 6.0f);
+        place(m.elevator, ep, toStreetN, 24, 4000);
+        AddCollider(ep, toStreetN, 0, 0, 3.4f, 3.4f, 20);
+        AddCollider(ep, toStreetN, 8.3f, 0, 0.2f, 2.6f, 5.4f);
+        AddCollider(ep, toStreetN, 5.8f, 2.5f, 2.6f, 0.2f, 5.4f);
+        ClearGround(ep, toStreetN, 10, 6);
+        small(m.wagon, at(-66, S + 3.8f), streetYaw, 1.6f, 900);   // under the loading spout
+        for (int i = 0; i < 6; i++) small(m.crate, at(lr.Range(-58, -52), lr.Range(S + 1.5f, S + 4)), lr.Range(0, TAU), 0.45f, 350);
+        { Prop pr; pr.mesh = m.windmillBase; pr.pos = at(4, 36); pr.collide = 1.8f; pr.height = 10; pr.kind = PK_BUILDING; pr.drawDist = 2600; pr.bound = 12; pr.material = MAT_METAL; AddProp(pr); }
+        // The ferry landing: the nearest place to town where the bank drops into water deep enough to float
+        // the scow. Walk up and down the river; at each point go out across it to its bank on the town side.
+        Vec2 c2(T.center.x, T.center.z), bank, out; float bestD = 1e9f;
+        for (size_t i = 0; i + 1 < riverPath.size(); i++)
+            for (int k = 0; k < 4; k++) {
+                Vec2 a = riverPath[i], b = riverPath[i + 1], q = a + (b - a) * (k / 4.0f);
+                if (Height(q.x, q.y) > kWaterLevel - 1.5f) continue;            // not open water here (a ford, the lake's edge)
+                Vec2 along = Normalize(b - a), perp(-along.y, along.x);
+                if (Dot(perp, c2 - q) < 0) perp = perp * -1.0f;                 // across toward the town side
+                float s = 0;
+                while (s < 120 && Height(q.x + perp.x * s, q.y + perp.y * s) < kWaterLevel + 0.15f) s += 0.5f;
+                if (s >= 120) continue;
+                Vec2 e = q + perp * s;
+                Vec2 tip = e - perp * 13.5f;                                    // the dock's far end must stand in the river
+                if (Height(tip.x, tip.y) > kWaterLevel - 0.8f) continue;
+                float d = Length(e - c2);
+                if (d < bestD) { bestD = d; bank = e; out = perp * -1.0f; }
+            }
+        LOG("Riverbend: ferry landing %.0f m from the street", bestD);
+        if (bestD < 900) {
+            Vec2 back = bank - out * 3.2f;
+            float y = std::max(kWaterLevel + 0.9f, Height(back.x, back.y) + 0.95f);
+            float yaw = FaceYaw(Vec2(-out.x, -out.y));   // local +z out over the water
+            place(m.dock, Vec3(bank.x, y, bank.y), yaw, 16, 1800);
+            Vec2 f = bank + out * 19.5f;
+            if (Height(f.x, f.y) < kWaterLevel - 0.8f) place(m.ferry, Vec3(f.x, kWaterLevel - 0.12f, f.y), yaw + 0.04f, 6, 1500);
+            Vec3 sp(bank.x - out.x * 6 + out.y * 3, 0, bank.y - out.y * 6 - out.x * 3); sp.y = Height(sp.x, sp.z);
+            small(m.signpost, sp, FaceYaw(Vec2(out.x, out.y)), 0.2f, 500);
+            ClearGround(Vec3(bank.x, y, bank.y), yaw, 3, 8);
+        }
+        break;
+    }
+    case 4:     // Whitepine: the silver mine up behind the cabins
+        mine(58, 34, 0.8f, Vec2(51, 19.5f), Vec2(74, 42));
+        break;
+    case 0: {   // Sweetwater: the stockyard behind the south row, three pens and a loading chute
+        const float x0 = -46, x1 = 14, s0 = -(S + 30), s1 = -(S + 54);
+        auto fenceLine = [&](float ax, float as, float bx, float bs, int gapAt = -1) {
+            Vec3 a = at(ax, as), b = at(bx, bs);
+            Vec2 d(b.x - a.x, b.z - a.z);
+            float len = Length(d);
+            int n = std::max(1, (int)ceilf(len / 3.0f - 0.05f));
+            for (int i = 0; i < n; i++) {
+                if (i == gapAt) continue;
+                Vec3 p = a + (b - a) * (i / (float)n); p.y = Height(p.x, p.z);
+                Prop pr; pr.mesh = m.fence; pr.pos = p; pr.yaw = atan2f(d.x, d.y); pr.kind = PK_SMALL; pr.drawDist = 450; pr.material = MAT_WOOD;
+                pr.scale = 1.0f; pr.height = 1.2f; pr.bound = 3;
+                pr.box = Vec2(0.08f, len / n * 0.5f);   // the rails are solid; the box sits on the segment's midpoint
+                Prop q = pr; q.mesh = -1; q.kind = PK_BUILDING; q.drawDist = 0;
+                q.pos = p + (b - a) * (0.5f / n);
+                pr.box = Vec2(0, 0);
+                AddProp(pr); AddProp(q);
+            }
+        };
+        const float xm1 = x0 + 20, xm2 = x0 + 40, sm = (s0 + s1) * 0.5f;
+        fenceLine(x0, s0, x1, s0, 10);       // the side toward town, a gate into the middle pen
+        fenceLine(x0, s1, x1, s1);
+        fenceLine(x0, s0, x0, s1);
+        fenceLine(x1, s0, x1, s1, 4);        // the far end, open where the chute meets it
+        fenceLine(xm1, s0, xm1, s1, 2);
+        fenceLine(xm2, s0, xm2, s1, 5);
+        Vec3 cp = at(x1 + 3.6f, sm);
+        float chuteYaw = FaceYaw(Vec2(-A.x, -A.z));   // rising away from the pens
+        place(m.chute, cp, chuteYaw, 5, 1200);
+        AddCollider(cp, chuteYaw, -0.75f, 0, 0.08f, 3.4f, 3.0f);
+        AddCollider(cp, chuteYaw, 0.75f, 0, 0.08f, 3.4f, 3.0f);
+        for (int i = 0; i < 3; i++) small(m.trough, at(x0 + 10 + i * 20.0f, s1 + 3), streetYaw, 0.8f, 400);
+        for (int i = 0; i < 4; i++) small(m.crate, at(x0 + 4 + lr.Range(0, 6), s0 - 2 - lr.Range(0, 3)), lr.Range(0, TAU), 0.45f, 350);   // hay
+        ClearGround(at((x0 + x1) * 0.5f, sm), streetYaw, (x1 - x0) * 0.5f + 6, 14);
+        break;
+    }
+    case 5: {   // Bitter Springs: the mission closes the plaza
+        Vec3 mp = at(38, 0);
+        float yaw = FaceYaw(Vec2(-A.x, -A.z));
+        place(m.mission, mp, yaw, 24, 3600);
+        AddCollider(mp, yaw, 0, 0.4f, 5.7f, 9.7f, 12);
+        AddCollider(mp, yaw, 0, -9.55f, 6.5f, 0.6f, 14);
+        ClearGround(mp, yaw, 8, 13);
+        break;
+    }
+    }
 }
 
 void World::PlacePlaces(Rng& rng) {

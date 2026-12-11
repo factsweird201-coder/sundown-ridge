@@ -423,14 +423,41 @@ float4 MeshPS(VOut i, bool front : SV_IsFrontFace) : SV_Target
         float3 an = abs(ln);
         float2 uv = an.y > max(an.x, an.z) ? (an.x > an.z ? lp.zx : lp.xz) : (an.x > an.z ? float2(lp.z, lp.y) : float2(lp.x, lp.y));
         float u = uv.x, v = uv.y;
-        int k = va < 0.62 ? 4 : (int)round((va - 0.64) / 0.04);
+        int k = va < 0.55 ? 4 : (va < 0.62 ? 9 : (int)round((va - 0.64) / 0.04));   // 0.58: plaster
         if (va > 0.95) k = 99;
         float3 weathered = float3(0.30, 0.27, 0.23);
         float mott = NoiseP(uv * 0.35);
         float big = FbmTexP(uv * 0.12 + 0.5);
         float h = 0;
         s.rough = 0.85;
-        if (lightInfo.y > 0.5 && k != 99)  // photoscanned materials (data/buildings.tex)
+        if (k == 9)                        // adobe: mud plaster over brick, trowel-marked, cracked, eroded at the foot
+        {
+            float trowel = NoiseP(uv * float2(1.6, 2.4)) * 0.6 + NoiseGP(uv * 7.0) * 0.4;
+            float blotch = FbmTexP(uv * 0.22 + 1.3);
+            float3 col = albedo * lerp(0.86, 1.12, blotch) * (0.93 + 0.1 * trowel);
+            // hairline cracks: thin bands of a stretched noise
+            float cn = NoiseP(uv * float2(0.9, 2.2) + 7.1);
+            float cfw = max(fwidth(cn), 1e-4);
+            float crack = saturate(1 - abs(cn - 0.5) / (cfw * 1.2 + 0.004)) * smoothstep(0.55, 0.8, big);
+            col *= 1 - 0.35 * crack;
+            // where the plaster has washed off near the ground, the adobe bricks show through
+            float wash = smoothstep(0.62, 0.78, FbmTexP(uv * 0.5 + 2.2) + 0.45 * saturate(1 - (lp.y - 0.2) / 1.2) - 0.25);
+            float2 bc = float2(u / 0.42 + 0.5 * floor(v / 0.12), v / 0.12);
+            float2 bf = frac(bc);
+            float bfw = max(fwidth(bc.y), 1e-4);
+            float joint = max(Band(bf.y, -0.1, 0.12, bfw), Band(bf.x, -0.1, 0.05, max(fwidth(bc.x), 1e-4))) * DetailFade(bc.y, 1.0);
+            float3 brick = albedo * float3(0.82, 0.74, 0.66) * lerp(0.8, 1.1, Hash12(floor(bc))) * (1 - 0.45 * joint);
+            col = lerp(col, brick, wash);
+            // rain streaks from the roof drains and splash-back dirt
+            float drip = NoiseP(float2(u * 2.0, v * 0.12)) * NoiseGP(float2(u * 0.6, v * 0.35));
+            col *= 1 - 0.18 * saturate(drip * 2 - 0.5);
+            float dirt = saturate(1 - (lp.y - 0.1) / 0.8) * (0.6 + 0.4 * mott);
+            s.albedo = lerp(col, float3(0.30, 0.22, 0.16), dirt * 0.4);
+            s.ao *= 1 - 0.3 * crack - 0.2 * joint * wash;
+            h = (trowel - 0.5) * 0.004 - crack * 0.003 - joint * wash * 0.006;
+            s.rough = 0.96;
+        }
+        else if (lightInfo.y > 0.5 && k != 99)  // photoscanned materials (data/buildings.tex)
         {
             // layer, tile size (m), orientation (texture planks/corrugations run along t.y)
             float layer = 6, tile = 0.6, tint = 1.0;

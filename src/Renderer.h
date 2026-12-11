@@ -68,6 +68,7 @@ enum Material { MAT_DEFAULT = 0, MAT_FOLIAGE = 1, MAT_WOOD = 2, MAT_SKIN = 3, MA
                 MAT_CLOTH = 8, MAT_LEATHER = 9, MAT_HAIR = 10, MAT_FELT = 11, MAT_FUR = 12, MAT_FACE = 13, MAT_BUILDING = 14, MAT_EYE = 15 };
 // cloth variants (added to MAT_CLOTH) and building sub-materials (vertex alpha)
 constexpr float CLOTH_COTTON = 0.0f, CLOTH_PLAID = 0.2f, CLOTH_WOOL = 0.4f, CLOTH_DENIM = 0.6f, CLOTH_CANVAS = 0.8f;
+constexpr float BM_PLASTER = 0.58f;   // adobe / lime plaster (procedural in mesh.hlsl, k == 9)
 constexpr float BM_CLAPBOARD = 0.64f, BM_BOARDS = 0.68f, BM_SHINGLE = 0.72f, BM_TIN = 0.76f, BM_TRIM = 0.80f, BM_DECK = 0.84f, BM_STONE = 0.88f, BM_SIGN = 0.92f, BM_GLASS = 1.0f;
 
 // Skinned characters (tools/make_humans.py -> data/chars/*.chr)

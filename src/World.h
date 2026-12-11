@@ -50,7 +50,8 @@ struct Town {
     std::string name, store, saloon, hotel;   // and what their businesses are called
     Vec3 center; float yaw = 0, radius = 175, halfLen = 130;
     Vec3 board, stable;                       // bounty board and livery (shop spots)
-    int theme = 0;                            // 0 prairie, 1 desert mining, 2 mountain, 3 river, 4 snowbound
+    int theme = 0;                            // 0 prairie, 1 desert mining, 2 mountain, 3 river, 4 snowbound, 5 adobe plaza
+    float street = 9.0f;                      // half-width of the main street (the plaza in an adobe town)
 };
 
 class World {
@@ -108,6 +109,12 @@ public:
         int saloon, store, sheriff, hotel, house[2], barn, church, waterTower, windmillBase, windmillBlades, stable;
         int bank, boardwalk, hitchPost, barrel, crate, lamp, wagon, fence, tent, campfire, cabin, cairn, flag, signpost, bounty;
         int bigRock, mesa, trough, well, bench, coach, coachBody, coachWheelBig, coachWheelSmall;
+        // town landmarks: each town's trade, in timber and iron (WorldMeshes.cpp, BuildLandmarkMeshes)
+        int headframe, hoistHouse, oreBin, rails, oreCart, tailings;          // Copper Gulch, Whitepine: the mine
+        int sawmill, lumber, logDeck, sawdust;                                // Elk Pass: the sawmill
+        int elevator, dock, ferry;                                            // Riverbend: grain elevator, ferry landing
+        int chute;                                                            // Sweetwater: the stockyard's loading chute
+        int adobeSaloon, adobeStore, adobeSheriff, adobeHotel, adobeHouse[2], mission;   // Bitter Springs
     } m{};
     int windmillPropIndex = -1;
 
@@ -118,6 +125,9 @@ private:
     void ComputeBiomes();
     void PlaceTown(Rng& rng);
     void PlaceSmallTown(Rng& rng, int t);
+    void PlaceLandmarks(Rng& rng, int t);   // the town's trade: mine, sawmill, elevator, stockyard, mission
+    void AddCollider(const Vec3& origin, float yaw, float lx, float lz, float hx, float hz, float height);   // invisible solid box
+    void BuildLandmarkMeshes(Renderer& r);
     void ChooseTownSites();
     int curTown = -1;   // set while a town is being built: walk-ins get tagged with it
     void PlacePlaces(Rng& rng);

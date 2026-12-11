@@ -52,14 +52,15 @@ The world changes with the story: the snow of the prologue gives way to the spri
   | Town | Character |
   |---|---|
   | **Harlow's Rest** | The county seat: hotel, general store, gunsmith, saloon, bank, sheriff's office, church, water tower and windmill |
-  | **Elk Pass** | A timber town in the foothills, with a church at the head of the street |
-  | **Copper Gulch** | A dusty mining town with an assay office and miners' cabins |
-  | **Riverbend** | A river town out west |
-  | **Whitepine** | A snowbound silver camp of log cabins at the top of the high road |
-  | **Sweetwater** | Cattle money: a bank, painted houses and a white church |
-  | **Bitter Springs** | An adobe trading post deep in the southern badlands |
+  | **Elk Pass** | A timber town in the foothills: a steam sawmill with log decks and seasoning lumber at the foot of the street, a church at its head |
+  | **Copper Gulch** | A dusty mining camp under red cliffs: a timber headframe over the shaft, ore carts, an ore bin loading the wagons, tailings, miners' tents |
+  | **Riverbend** | Farm country out west: a tin-clad grain elevator by the road in, and a cable-ferry landing on the river |
+  | **Whitepine** | A snowbound silver camp of log cabins at the top of the high road, with its own small mine |
+  | **Sweetwater** | Cattle money on a wide drive street: painted houses, a bank, a white church and a stockyard with a loading chute |
+  | **Bitter Springs** | Adobe round a plaza deep in the southern badlands: cantina, trading post, a mission with a bell gable |
 
-- **Every building can be entered**: saloons, stores, sheriff's offices with jail cells, banks, hotels, churches, barns, cabins and houses.
+  Each town has its own street width, layout and paint, and its townsfolk gossip about their own trade.
+- **Every building can be entered**: saloons, stores, sheriff's offices with jail cells, banks, hotels, churches, barns, cabins and houses (the adobe homes of Bitter Springs and the landmarks are scenery).
 - **Stagecoach travel** between towns from any livery, priced by distance. Your horse follows behind.
 - **10 homesteads and ranches** along the roads, and **20 scenic vistas** on high ground. Finding a vista plays a cinematic reveal and pays a reward.
 
@@ -210,6 +211,7 @@ These files are written next to the executable:
 |---|---|---|
 | `--tour` | `?tour` | Automated tour through every system: riding, a camp gunfight, wildlife, the map, shops, interiors, the law, all the towns, encounters, the stagecoach and aerial views. Saves a screenshot at each stop. |
 | `--models` | `?models` | Poses people, horses and wildlife in the main street and photographs them up close |
+| `--towns` | | Photographs each small town's landmark from the street and from the air (the mine, the sawmill, the grain elevator and ferry landing, the stockyard, the adobe plaza) |
 | `--max` | | Starts with the window maximised |
 
 ## Source layout

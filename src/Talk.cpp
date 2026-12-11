@@ -176,9 +176,19 @@ std::string Game::NpcLine(Npc& n, int kind) {
         }
         // gossip, by town
         switch (T.theme) {
-        case 1: return Pick({"Copper seam's runnin' thin. Half the miners'll be gone by spring.", "Assay office pays fair, if you find color.", "Dust gets in everything out here. Everything.", "Rattlers come out after dark. Watch your step."});
-        case 2: return Pick({"Snow comes early up here. Lay in supplies.", "Elk come down the pass come autumn. Good huntin'.", "Timber company's buyin' every tree on the ridge.", "Wolves been at the Pruitt herd again."});
-        case 3: return Pick({"River's up. Ford's tricky after rain.", "Best catfish in the territory, right off the bank.", "The Paddlewheel waters its whiskey. Don't tell 'em I said so.", "Ferry man drowned last spring. Nobody's took the job."});
+        case 1: return Pick({"Copper seam's runnin' thin. Half the miners'll be gone by spring.", "Assay office pays fair, if you find color.", "Dust gets in everything out here. Everything.", "Rattlers come out after dark. Watch your step.",
+                             "Hoist cable parted last month. Cage dropped two hundred feet. Empty, thank God.", "Ore wagons go out Tuesdays. That's when the road agents come callin'."});
+        case 2: return Pick({"Snow comes early up here. Lay in supplies.", "Elk come down the pass come autumn. Good huntin'.", "Timber company's buyin' every tree on the ridge.", "Wolves been at the Pruitt herd again.",
+                             "Mill whistle blows at six. You'll hear it in your sleep.", "Lost two fingers to that saw. Still the best job in town."});
+        case 3: return Pick({"River's up. Ford's tricky after rain.", "Best catfish in the territory, right off the bank.", "The Paddlewheel waters its whiskey. Don't tell 'em I said so.", "Ferry man drowned last spring. Nobody's took the job.",
+                             "Elevator's full to the roof. Good year for wheat.", "Grain buyer's from back East. Pays in paper, so count it twice."});
+        case 4: return Pick({"Silver's up the hill. So's the cold.", "Pass closes with the first big snow. Then it's just us.", "Don't drink the snowmelt by the tailings. Tastes of the mine.",
+                             "Saw a cougar on the cabin roof Tuesday. Just sittin' there.", "Summit House keeps a fire all night. Best seat's by the stove."});
+        case 5: return Pick({"Springs are bitter, but they never run dry. That's why we're here.", "Padre rings the bells at sundown. Set your watch by him.", "Cantina's cool in the afternoon. Thick walls.",
+                             "Mind the plaza at noon. Sun'll cook you.", "Trading post takes hides, silver, or a good story.", "Old Mendez says rain by Sunday. Old Mendez says that every week."});
+        case 0: if (T.street > 10) return Pick({"Drive's comin' up from Texas next week. Town'll be loud.", "Stockyard's full. Smell it from here, can't you?", "Cattle money built that bank. Cattle money'll rob it, too.",
+                                                "Price of beef's down again.", "Church bell's from St. Louis. Come up the river and over by wagon."});
+                [[fallthrough]];
         default: return Pick({"Railroad's comin' through, they say. Any year now.", "Sheriff Cole's a fair man. Mostly.", "The Lucky Spur had a shootin' last week. Over cards, naturally.", "Stagecoach got hit on the north road. Third time this year.",
                               "Price of beef's down again.", "Doc drinks. Don't let him near you after noon."});
         }
