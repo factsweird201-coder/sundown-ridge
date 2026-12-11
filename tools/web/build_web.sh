@@ -26,12 +26,8 @@ cp web/gen/shaders.js web/dist/shaders.js
 # cache busting: stamp a build id into every URL index.html loads
 SRVER=$(cat web/dist/sundown.wasm web/dist/sundown.js web/dist/shaders.js | md5 -q | cut -c1-10)
 sed "s/__SRVER__/$SRVER/g" web/index.html > web/dist/index.html
-# assets: gzipped individually, unpacked in the browser by index.html (DecompressionStream)
-[[ -d build/webdata ]] || python3 tools/web/shrink_data.py
+# assets: every texture mip as WebP, everything else gzipped (tools/web/pack_data.py); index.html rebuilds the files
 mkdir -p web/dist/data
-(cd build/webdata && find . -type f \( -name '*.tex' -o -name '*.chr' \) | sed 's|^\./||') | while read f; do
-  out=web/dist/data/${f//\//_}.gz
-  if [[ ! -f $out || build/webdata/$f -nt $out ]]; then echo "  GZ $f"; nice -n 19 gzip -6 -c build/webdata/$f > $out; fi
-done
-(cd build/webdata && find . -type f \( -name '*.tex' -o -name '*.chr' \) | sed 's|^\./||' | while read f; do printf '%s %s\n' "$f" $(stat -f %z ../../web/dist/data/${f//\//_}.gz); done) > web/dist/data/files.txt
+find web/dist/data -name "*.gz" -delete
+nice -n 19 python3 tools/web/pack_data.py
 echo "built web/dist"

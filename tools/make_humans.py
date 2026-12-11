@@ -511,7 +511,7 @@ def export(name, v):
         for mi in np.unique(tm):
             mat = o.material_slots[mi].material if mi < len(o.material_slots) else None
             diff, nrm = find_images(mat)
-            size = {K_SKIN: 2048, K_EYE: 256, K_HAIR: 1024, K_TEETH: 256}.get(kind, 512)
+            size = {K_SKIN: 2048, K_EYE: 256, K_HAIR: 1024, K_TEETH: 256}.get(kind, 1024)
             alpha = kind == K_HAIR
             if kind == K_SKIN and diff is not None:
                 # skin: the normal map carries pores (generated when the skin has none) and the facial-hair mask in alpha
@@ -535,7 +535,7 @@ def export(name, v):
             coat = slot_of(o, kind, v) == 7
             brows = (ObjectService.get_object_type(o) or "").lower() == "eyebrows"
             ta = add_tex(diff, 0, size, alpha, broadcloth_albedo if coat else (thin_brows if brows else None))
-            tb = add_tex(nrm, 1, min(size, 512), False, broadcloth_normal if coat else None)
+            tb = add_tex(nrm, 1, min(size, 1024), False, broadcloth_normal if coat else None)
             rough = {K_SKIN: 0.48, K_EYE: 0.08, K_HAIR: 0.5, K_CLOTH: 0.86, K_LEATHER: 0.55, K_TEETH: 0.3}[kind]
             flags = ((1 | 2) if alpha else 0) | (slot_of(o, kind, v) << 8) | (uvq << 24)
             if coat:

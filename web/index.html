@@ -52,8 +52,68 @@
   // ---- assets: fetched in parallel with the engine, gunzipped in the browser
   let total = 0, got = 0, wasmDone = false;
   const show = () => { $('fill').style.width = (total ? Math.min(100, 100 * got / total) : 0).toFixed(1) + '%'; };
-  async function fetchGz(name, size) {
-    const r = await fetch('data/' + name.replace(/\//g, '_') + '.gz?s=' + size);
+  // textures arrive as WebP images per mip level (tools/web/pack_data.py); rebuild the raw files the engine reads
+  let cv = null, cx = null;
+  async function decodeImage(bytes, w, h) {
+    const bmp = await createImageBitmap(new Blob([bytes], { type: 'image/webp' }), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+    if (!cv || cv.width < w || cv.height < h) {
+      const W = Math.max(w, cv ? cv.width : 0), H = Math.max(h, cv ? cv.height : 0);
+      cv = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(W, H) : Object.assign(document.createElement('canvas'), { width: W, height: H });
+      cx = cv.getContext('2d', { willReadFrequently: true });
+    }
+    cx.clearRect(0, 0, w, h);
+    cx.drawImage(bmp, 0, 0);
+    if (bmp.close) bmp.close();
+    return cx.getImageData(0, 0, w, h).data;
+  }
+  async function gunzip(bytes) {
+    return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+  }
+  async function unpack(buf) {
+    const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    if (dv.getUint32(0, true) !== 0x4b505253) throw new Error('bad texture pack');   // "SRPK"
+    const out = new Uint8Array(dv.getUint32(8, true)), nseg = dv.getUint32(12, true);
+    let p = 16, o = 0;
+    for (let s = 0; s < nseg; s++) {
+      const type = buf[p++];
+      if (type === 1) {
+        const len = dv.getUint32(p, true); p += 4;
+        const z = await gunzip(buf.subarray(p, p + len)); p += len;
+        out.set(z, o); o += z.length;
+      } else {
+        const w = dv.getUint16(p, true), h = dv.getUint16(p + 2, true), ng = buf[p + 4]; p += 5;
+        const n = w * h;
+        for (let g = 0; g < ng; g++) {
+          const kind = buf[p++];
+          if (kind === 2) { const c = buf[p], v = buf[p + 1]; p += 2; for (let i = 0, j = o + c; i < n; i++, j += 4) out[j] = v; continue; }
+          const c = kind === 1 ? buf[p++] : 0;
+          const len = dv.getUint32(p, true); p += 4;
+          const px = await decodeImage(buf.subarray(p, p + len), w, h); p += len;
+          if (kind === 0) for (let i = 0, j = o; i < n * 4; i += 4, j += 4) { out[j] = px[i]; out[j + 1] = px[i + 1]; out[j + 2] = px[i + 2]; }
+          else for (let i = 0, j = o + c; i < n * 4; i += 4, j += 4) out[j] = px[i];
+        }
+        o += n * 4;
+      }
+    }
+    if (o !== out.length) throw new Error('texture pack size mismatch');
+    return out;
+  }
+  // machines that report under 8 GB (or ?lowtex) get the world textures one mip down: half the size, a quarter the memory
+  const lowTex = /[?&]lowtex\b/.test(location.search) || (navigator.deviceMemory !== undefined && navigator.deviceMemory < 8);
+  function dropTopMip(tex) {
+    const dv = new DataView(tex.buffer, tex.byteOffset, tex.byteLength);
+    const layers = dv.getUint32(8, true), size = dv.getUint32(12, true), mips = dv.getUint32(16, true);
+    if (mips < 2 || size <= 256) return tex;
+    let per = 0; for (let m = 0; m < mips; m++) per += Math.max(1, size >> m) ** 2 * 4;
+    const top = size * size * 4, out = new Uint8Array(20 + 2 * layers * (per - top));
+    out.set(tex.subarray(0, 20));
+    const ov = new DataView(out.buffer);
+    ov.setUint32(12, size >> 1, true); ov.setUint32(16, mips - 1, true);
+    for (let i = 0; i < 2 * layers; i++) out.set(tex.subarray(20 + i * per + top, 20 + (i + 1) * per), 20 + i * (per - top));
+    return out;
+  }
+  async function fetchPk(name, size) {
+    const r = await fetch('data/' + name.replace(/\//g, '_') + '.pk?s=' + size);
     if (!r.ok) throw new Error('missing ' + name);
     const parts = [];
     let n = 0;
@@ -65,7 +125,7 @@
     }
     let blob = new Blob(parts);
     const head = new Uint8Array(await blob.slice(0, 2).arrayBuffer());
-    // some hosts already undo the gzip (Content-Encoding); only unpack when the bytes are still gzip
+    // some hosts gzip the transfer themselves and leave it compressed: unwrap that first
     if (head[0] === 0x1f && head[1] === 0x8b) blob = await new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).blob();
     return [name, new Uint8Array(await blob.arrayBuffer())];
   }
@@ -73,7 +133,14 @@
     const list = t.trim().split('\n').map(l => l.trim().split(' ')).filter(x => x.length === 2);
     for (const [, s] of list) total += +s;
     status('Riding into town… (downloading ' + Math.round(total / 1e6) + ' MB)');
-    return Promise.all(list.map(([n, s]) => fetchGz(n, +s)));
+    return Promise.all(list.map(([n, s]) => fetchPk(n, +s)));
+  }).then(async packs => {
+    status('Unpacking textures…');
+    const t0 = performance.now();
+    const files = [];
+    for (let i = 0; i < packs.length; i++) { let f = await unpack(packs[i][1]); if (lowTex && packs[i][0].endsWith('.tex')) f = dropTopMip(f); files.push([packs[i][0], f]); packs[i] = null; }   // one at a time keeps memory down
+    console.log('textures unpacked in ' + Math.round(performance.now() - t0) + ' ms');
+    return files;
   });
 
   window.Module = {
@@ -88,7 +155,7 @@
           const parts = path.split('/').slice(1, -1);
           let dir = '';
           for (const p of parts) { dir += '/' + p; try { FS.mkdir(dir); } catch (e) {} }
-          FS.writeFile(path, data);
+          FS.writeFile(path, data, { canOwn: true });
         }
         status('Building the frontier…');
         Module.removeRunDependency('assets');
