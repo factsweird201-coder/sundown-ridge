@@ -483,7 +483,7 @@ void Game::UpdateOutlaw(Npc& n, float dt, float dist) {
             n.fireCd = g_rng.Range(1.0f, 2.3f) * (n.pose.weapon == 2 ? 1.4f : 1.0f);
             n.ammo--;
             n.pose.recoil = 1;
-            float chance = n.accuracy * Saturate(1.15f - dist / (n.pose.weapon == 2 ? 160.0f : 100.0f));
+            float chance = 0.65f * n.accuracy * Saturate(1.15f - dist / (n.pose.weapon == 2 ? 160.0f : 100.0f));   // eased for a friendlier fight
             float pspeed = pl.mounted ? fabsf(horse.speed) : pl.speed;
             chance *= 1 - std::min(0.55f, pspeed * 0.045f);
             if (pl.crouch) chance *= 0.75f;
@@ -497,7 +497,7 @@ void Game::UpdateOutlaw(Npc& n, float dt, float dist) {
             float t;
             if (!hit && g_world.Raycast(muzzle, d, Distance(muzzle, to), t)) { to = muzzle + d * t; EmitImpact(to, g_world.Normal(to.x, to.z), 0); }
             Shot(muzzle, to, false, n.pose.weapon == 2);
-            if (hit) DamagePlayer(g_rng.Range(7, 13) * (n.role == ROLE_LEADER ? 1.4f : 1.0f), muzzle);
+            if (hit) DamagePlayer(g_rng.Range(5, 9) * (n.role == ROLE_LEADER ? 1.3f : 1.0f), muzzle);
             else if (dist < 80) g_audio.Play3D(SFX_WHIZ, ph + d * 2, 0.7f, g_rng.Range(0.9f, 1.2f));
             if (n.ammo <= 0) { n.reloadT = 2.4f; n.pose.aiming = false; }
             // other outlaws hear it
@@ -731,7 +731,7 @@ void Game::UpdateAnimals(float dt) {
             moveTo = p; speedWant = dist > 3 ? 10.5f : 2.0f;
             if (dist < 2.0f && a.biteCd <= 0 && state == GS_PLAY) {
                 a.biteCd = g_rng.Range(1.0f, 1.6f);
-                DamagePlayer(pl.mounted ? 5.0f : 9.0f, a.pose.pos);
+                DamagePlayer(pl.mounted ? 4.0f : 7.0f, a.pose.pos);
                 g_audio.Play3D(SFX_WOLF_SNARL, a.pose.pos, 0.9f, g_rng.Range(0.9f, 1.2f));
                 if (pl.mounted && g_rng.Chance(0.25f)) { horse.bumpT = 1.1f; g_audio.Play3D(SFX_WHINNY, horse.a.pose.pos, 0.9f); }
             }

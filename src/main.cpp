@@ -613,7 +613,7 @@ static int s_fpsFrames = 0;
 static float s_autoT = 0;
 
 static void Shutdown() {
-    if (g_game.state == GS_PLAY) g_game.SaveGame();
+    if (g_game.state == GS_PLAY && !g_game.noAutosave) g_game.SaveGame();
     g_game.SaveSettings();
     g_gfx.WaitIdle();
     g_audio.Shutdown();
@@ -748,6 +748,7 @@ int main() {
     bool maximize = false;
     // ?tour runs the scripted screenshot tour (shots are POSTed to tools/web/devserver.py)
     s_tour = EM_ASM_INT({ return location.search.indexOf('tour') >= 0 ? 1 : 0; }) != 0;
+    g_game.noAutosave = s_tour;
     if (s_tour) EM_ASM({ fetch('tourstart', { method: 'POST' }).catch(() => {}); });
 #else
 int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
@@ -765,6 +766,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
         if (wcscmp(argv[i], L"--max") == 0) maximize = true;
     }
     s_tour = tour; s_models = models;
+    g_game.noAutosave = tour || models;
 #endif
 
     if (!g_platform.Init("Sundown Ridge", 1600, 900)) Fatal("Could not create the window.");

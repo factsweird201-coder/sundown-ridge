@@ -37,6 +37,10 @@ Vec3 Game::PlayerHead() const {
     if (pl.mounted) return horse.a.pose.pos + Vec3(0, 2.55f, 0);
     return pl.pos + Vec3(0, pl.crouch ? 1.15f : 1.6f, 0);
 }
+bool Game::AimTarget(const Npc& n) const {
+    return n.role == ROLE_OUTLAW || n.role == ROLE_LEADER || (n.role == ROLE_LAWMAN && lawState == LAW_WANTED);
+}
+
 Vec3 Game::PlayerAimOrigin() const { return PlayerHead() - Vec3(0, 0.12f, 0) + cam.right * 0.25f + cam.fwd * 0.5f; }
 
 void Game::Notify(const std::string& title, const std::string& text, float dur) {
@@ -58,7 +62,7 @@ void Game::Init() {
     g_audio.SetMusic(MUSIC_TITLE);
 }
 
-void Game::NewGame() {
+void Game::NewGame(bool opening) {
     pl = Player();
     lawState = LAW_CLEAN; lawBounty = 0; lawPending = 0; lawRecogT = 0;
     pl.outfit.coat = Vec3(0.24f, 0.16f, 0.1f); pl.outfit.shirt = Vec3(0.72f, 0.66f, 0.55f); pl.outfit.pants = Vec3(0.2f, 0.19f, 0.22f);
@@ -89,7 +93,7 @@ void Game::NewGame() {
     SpawnTownsfolk();
     dialogT = 0; talkTarget = -1; talkStory = 0; cardT = -1;
     StartPlaying();
-    StoryStart();
+    if (opening) StoryStart();
 }
 
 void Game::StartPlaying() {
@@ -212,13 +216,17 @@ bool Game::SaveGame() {
     fclose(f);
     PersistFile("save.txt");
     hasSave = true;
+    autosaveT = 0; savedChapter = chapter; savedStage = stage;
     return true;
 }
 
 bool Game::LoadGame() {
     FILE* f = fopen("save.txt", "r");
     if (!f) return false;
-    NewGame();
+    if (cutActive) EndCutscene();
+    ClearActors();
+    dialog.clear(); dialogIdx = 0; dialogT = 0; dialogEvent = 0; talkTarget = -1; talkStory = 0;
+    NewGame(false);
     notes.clear();
     char line[4096];
     while (fgets(line, sizeof line, f)) {
@@ -257,8 +265,9 @@ bool Game::LoadGame() {
         else if (k == "law") sscanf(rest, "%d", &lawBounty);
     }
     fclose(f);
-    pl.pos.y = g_world.Height(pl.pos.x, pl.pos.z);
+    pl.pos.y = g_world.FloorHeight(pl.pos.x, pl.pos.z);
     horse.a.pose.pos.y = g_world.Height(horse.a.pose.pos.x, horse.a.pose.pos.z);
+    camYaw = pl.yaw;
     env.Recompute();
     npcs.clear();
     SpawnTownsfolk();
@@ -266,11 +275,11 @@ bool Game::LoadGame() {
     if (chapter == 3 && stage == 1) stage = 0;
     if (cutActive) EndCutscene();
     StoryResume();
-    if (chapter == 1 && stage == 1) return true;   // the morning in Mose's cabin set itself up
     StoryEnsureNpcs();
     StoryRefresh();
     if (chapter >= 1 && chapter < kFinalChapter) { cardT = 0; cardKicker = "CHAPTER " + std::to_string(chapter); cardTitle = objective; } else cardT = -1;
     Notify("Welcome back", Format("Day %d, %s. You have $%d.", env.day, env.ClockString(), pl.money), 5);
+    autosaveT = 0; savedChapter = chapter; savedStage = stage;
     return true;
 }
 
@@ -283,6 +292,7 @@ void Game::Update(float realDt) {
     hideUiThisFrame = false;
     if (in.Pressed(VK_F12) && state != GS_PHOTO) { g_renderer.RequestScreenshot(); flashT = 0.25f; g_audio.Play(SFX_UI_CLICK, 0.6f); }
     flashT = std::max(0.0f, flashT - realDt);
+    saveIconT = std::max(0.0f, saveIconT - realDt);
     fadeIn = std::max(0.0f, fadeIn - realDt * 0.6f);
     for (auto& n : notes) n.t += realDt;
     notes.erase(std::remove_if(notes.begin(), notes.end(), [](const Note& n) { return n.t > n.dur; }), notes.end());
@@ -311,6 +321,12 @@ void Game::Update(float realDt) {
             }
             float dt = realDt * timeScale;
             UpdatePlay(dt, realDt);
+            // autosave: every minute of calm play, and straight after any story progress
+            autosaveT += realDt;
+            if (!noAutosave && state == GS_PLAY && screen == SCR_NONE && vistaPlace < 0 && combatT > 8 && dialogT <= 0 && !cutActive &&
+                !pl.swimming && pl.health > 0 && !(chapter == 1 && stage == 0) &&
+                (autosaveT > 60 || chapter != savedChapter || stage != savedStage) && SaveGame())
+                saveIconT = 2.5f;
         } else {
             if (in.Pressed(VK_ESCAPE) || (screen == SCR_PAUSE && in.PadPressed(PAD_B | PAD_START))) {
                 if (screen == SCR_SETTINGS || screen == SCR_CONTROLS) { screen = settingsReturn; SaveSettings(); }
@@ -403,7 +419,7 @@ void Game::UpdatePlayer(float dt, float realDt) {
     // slow core drain; cores scale regeneration
     pl.healthCore = std::max(0.0f, pl.healthCore - dt * 0.012f);
     pl.staminaCore = std::max(0.0f, pl.staminaCore - dt * 0.016f);
-    if (pl.regenDelay <= 0 && pl.health < 100) pl.health = std::min(100.0f, pl.health + dt * (0.6f + pl.healthCore * 0.03f));
+    if (pl.regenDelay <= 0 && pl.health < 100) pl.health = std::min(100.0f, pl.health + dt * (2.5f + pl.healthCore * 0.05f));
     if (!pl.steadyActive) pl.steady = std::min(100.0f, pl.steady + dt * (0.4f + pl.steadyCore * 0.012f));
 
     // items
@@ -684,11 +700,12 @@ void Game::UpdateCamera(float realDt) {
     if (look && g_platform.mouseCaptured) { dx = in.mouseDX * sens; dy = in.mouseDY * sens; }
     if (look && Length(in.padR) > 0.15f) { dx += in.padR.x * 2.6f * realDt * (pl.aiming ? 0.5f : 1.0f); dy -= in.padR.y * 1.8f * realDt * (pl.aiming ? 0.5f : 1.0f); }
     if (opts.invertY) dy = -dy;
-    // light aim assist: when the gun is up and the reticle is within a few degrees of a target, the
-    // look slows a little and drifts gently onto them. It never snaps or locks.
+    // aim assist: raising the gun swings the view onto the nearest threat near the reticle; while aiming,
+    // the look slows over a target and drifts onto it.
     float assistW = 0, aYaw = 0, aPitch = 0;
-    if (look && pl.aiming && pl.aimBlend > 0.5f) {
-        const float cone = 0.07f;   // ~4 degrees
+    const bool snapping = look && aimSnapT > 0;
+    if (look && (snapping || (pl.aiming && pl.aimBlend > 0.5f))) {
+        const float cone = snapping ? 0.6f : 0.12f;   // raising the gun swings onto a threat within ~35 degrees; after that ~7
         float best = cone, cp = cosf(camPitch);
         auto consider = [&](const Vec3& t) {
             Vec3 d = t - cam.pos; float L = Length(d);
@@ -699,16 +716,16 @@ void Game::UpdateCamera(float realDt) {
             if (a < best && g_world.LineOfSight(cam.pos, t)) { best = a; aYaw = ey; aPitch = ep; assistW = 1 - a / cone; }
         };
         for (auto& n : npcs)
-            if (n.state != NS_DEAD && (n.role == ROLE_OUTLAW || n.role == ROLE_LEADER || (n.role == ROLE_LAWMAN && lawState == LAW_WANTED))) consider(n.pose.pos + Vec3(0, n.pose.sitting ? 0.85f : 1.3f, 0));
+            if (n.state != NS_DEAD && AimTarget(n)) consider(n.pose.pos + Vec3(0, n.pose.sitting ? 0.85f : 1.3f, 0));
         for (auto& a : animals)
-            if (a.state != AS_DEAD && !a.hits.empty()) consider(a.hits[0].c);
+            if (a.state != AS_DEAD && !a.hits.empty() && !a.scripted && a.herd != TAG_DUCHESS) consider(a.hits[0].c);
     }
-    float friction = 1 - 0.3f * assistW;
+    float friction = 1 - 0.45f * assistW;
     dx *= friction; dy *= friction;
     camYaw = WrapAngle(camYaw + dx);
     camPitch = Clamp(camPitch + dy, -1.15f, 1.2f);
     if (assistW > 0) {
-        float k = Saturate(realDt * 2.5f) * assistW * 0.7f;
+        float k = snapping ? Saturate(realDt * 16.0f) : Saturate(realDt * 4.0f) * assistW * 0.8f;
         camYaw = WrapAngle(camYaw + aYaw * k); camPitch = Clamp(camPitch + aPitch * k, -1.15f, 1.2f);
     }
     if (fabsf(dx) + fabsf(dy) > 1e-4f) camIdle = 0; else camIdle += realDt;
@@ -877,7 +894,8 @@ void Game::UpdateCombat(float dt, float realDt) {
     if (!control || state != GS_PLAY || in.Pressed(VK_SHIFT)) aimLock = false;
     bool aimInput = in.MouseDown(1) || in.padLT > 0.4f || in.Down('Q') || aimLock;
     bool wantAim = control && aimInput;
-    if (wantAim && !pl.aiming) g_audio.Play(SFX_COCK, 0.25f, pl.weapon == 2 ? 0.8f : 1.1f);
+    if (wantAim && !pl.aiming) { g_audio.Play(SFX_COCK, 0.25f, pl.weapon == 2 ? 0.8f : 1.1f); aimSnapT = 0.3f; }
+    aimSnapT = pl.aiming || wantAim ? std::max(0.0f, aimSnapT - realDt) : 0.0f;
     pl.aiming = wantAim;
     pl.aimBlend = Approach(pl.aimBlend, pl.aiming ? 1.0f : 0.0f, 12, realDt);
     if (pl.aiming && pl.crouch == false && pl.mounted == false) pl.sprinting = false;
@@ -956,6 +974,21 @@ void Game::FirePlayerWeapon() {
         dir = Normalize(dir + r * cosf(a) * m + u * sinf(a) * m);
     }
     float maxT = rifle ? 520.0f : 280.0f;
+    // a shot that only just misses a threat (within ~2.5 degrees while aiming) finds the body
+    if (pl.aiming) {
+        float bestA = rifle ? 0.035f : 0.045f;
+        Vec3 pull;
+        bool found = false;
+        auto consider = [&](const Vec3& c) {
+            Vec3 d = c - muzzle; float L = Length(d);
+            if (L < 1.5f || L > maxT) return;
+            float a = acosf(Clamp(Dot(d / L, dir), -1.0f, 1.0f));
+            if (a < bestA && g_world.LineOfSight(muzzle, c)) { bestA = a; pull = d / L; found = true; }
+        };
+        for (auto& n : npcs) if (n.state != NS_DEAD && AimTarget(n)) for (auto& hs : n.hits) if (hs.part == 0) consider(hs.c);
+        for (auto& a : animals) if (a.state != AS_DEAD && !a.hits.empty() && !a.scripted && a.herd != TAG_DUCHESS) consider(a.hits[0].c);
+        if (found) dir = pull;
+    }
     float best = maxT, t;
     int hitKind = 0;   // 0 nothing, 1 terrain, 2 prop, 3 npc, 4 animal
     int hitIndex = -1, hitPart = 0, prop = -1;
@@ -977,7 +1010,7 @@ void Game::FirePlayerWeapon() {
     float mult = (rifle ? 1.0f : (pl.longBarrel ? 1.35f : 1.0f)) * (pl.steadyActive ? 1.5f : 1.0f);
     if (hitKind == 3) {
         Npc& n = npcs[hitIndex];
-        float dmg = hitPart == 1 ? 999.0f : (hitPart == 0 ? (rifle ? 80.0f : 48.0f) : (rifle ? 45.0f : 30.0f));
+        float dmg = hitPart == 1 ? 999.0f : (hitPart == 0 ? (rifle ? 90.0f : 60.0f) : (rifle ? 55.0f : 40.0f));
         dmg *= mult;
         n.hp -= dmg; n.flash = 1;
         { Vec3 rgt(cosf(n.pose.yaw), 0, -sinf(n.pose.yaw)); n.pose.hurt = 1; n.pose.hurtSide = Dot(dir, rgt) > 0 ? -1.0f : 1.0f; }
@@ -1045,7 +1078,7 @@ void Game::DamagePlayer(float amount, const Vec3& from) {
     if (state != GS_PLAY) return;
     if (pl.mounted) amount *= 0.85f;
     pl.health -= amount;
-    pl.hurtT = 1; pl.regenDelay = 7;
+    pl.hurtT = 1; pl.regenDelay = 4;
     shake = std::max(shake, 0.5f);
     g_audio.Play(SFX_HURT, 0.7f, g_rng.Range(0.9f, 1.1f));
     g_platform.Rumble(0.8f, 0.4f, 0.25f);

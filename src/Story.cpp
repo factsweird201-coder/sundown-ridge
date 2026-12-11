@@ -155,10 +155,15 @@ void Game::StoryRefresh() {
 }
 
 // the morning after: Mose's cabin, coffee on, Juniper somewhere up the valley with the wolves
-void Game::PrologueMorning() {
+void Game::PrologueMorning(bool resume) {
     ClearActors();
     SetWreckVisible(true);
     hidePlayer = false; horseLost = true;
+    if (resume) {   // loading a save made that morning: the scene, but the player stays where they saved
+        snowStorm = 0.3f; stage = 1;
+        horse.a.pose.pos = JuniperSpot(); horse.speed = 0; horse.called = false;
+        return;
+    }
     env.timeOfDay = 8.7f; env.day = 3; env.cloudCover = env.cloudTarget = 0.72f; env.rain = env.rainTarget = 0; env.Recompute();
     snowStorm = 0.3f;
     pl.money = 4; pl.health = 70; pl.mounted = false; pl.vel = Vec3(); pl.crouch = false;
@@ -182,7 +187,8 @@ void Game::StoryResume() {
     if (chapter == 1) {
         horseLost = stage < 3;
         snowStorm = stage < 5 ? 0.3f : 0.0f;
-        if (stage <= 1) { PrologueMorning(); return; }
+        if (stage == 0) { PrologueMorning(); return; }
+        if (stage == 1) { PrologueMorning(true); return; }
         if (stage == 2) storyFlags &= ~F_WOLVES;
     }
     SetWreckVisible(chapter > 1 || stage > 0);

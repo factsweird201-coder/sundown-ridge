@@ -200,6 +200,11 @@ public:
     int settingsSel = 0; Screen settingsReturn = SCR_PAUSE;
     int pauseSel = 0, titleSel = 0;
     bool hasSave = false;
+    bool noAutosave = false;              // tour / model viewer runs never touch save.txt
+    float autosaveT = 0, saveIconT = 0;   // seconds since the last save; the HUD "Saved" mark
+    int savedChapter = -1, savedStage = -1;
+    float aimSnapT = 0;                   // just raised the gun: swing onto the nearest threat
+    bool AimTarget(const Npc& n) const;
     float mapZoom = 1; Vec2 mapCenter; bool mapDragging = false; Vec2 mapDragStart;
     // town interaction points
     struct Spot { Vec3 pos; ShopKind kind; const char* name; };
@@ -251,7 +256,7 @@ public:
     int greetCooldown = 0;
 
     // ---------------------------------------------------------------- game.cpp
-    void NewGame();
+    void NewGame(bool opening = true);   // false when a save is about to be loaded on top
     bool SaveGame();
     bool LoadGame();
     void StartPlaying();
@@ -354,7 +359,7 @@ public:
     void StoryStart();
     void StorySkipPrologue();              // testing: straight to Harlow's Rest, chapter 2
     void StoryResume();                    // after loading a save: the scene the chapter needs
-    void PrologueMorning();
+    void PrologueMorning(bool resume = false);
     Vec3 JuniperSpot() const;
     void StoryUpdate(float dt, float realDt);
     void StoryChapter(int c);

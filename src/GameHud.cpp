@@ -151,6 +151,7 @@ void Game::DrawPlayHud() {
     u.Text(Format("$%d", pl.money), rx, ty, u.S(44), Parch(), ALIGN_RIGHT, FONT_BODY);
     const char* weather = env.rain > 0.3f ? "Rain" : (env.cloudCover > 0.65f ? "Overcast" : (env.cloudCover > 0.4f ? "Cloudy" : "Clear"));
     u.Text(Format("Day %d   %s   %s", env.day, env.ClockString(), weather), rx, ty + u.S(50), u.S(24), Parch(0.75f), ALIGN_RIGHT);
+    if (saveIconT > 0) u.Text("Game saved", u.w / 2, u.S(96), u.S(22), Parch(0.8f * Saturate(saveIconT)), ALIGN_CENTER);
     if (activeBounty >= 0) {
         const Bounty& b = bounties[activeBounty];
         u.Text(b.status == 2 ? "Collect your reward" : "Bounty", rx, ty + u.S(92), u.S(22), Gold(0.9f), ALIGN_RIGHT);
