@@ -1,112 +1,165 @@
 # Sundown Ridge
 
-An original open-world Western for Windows, written from scratch in C++ on **DirectX 12**.
-The terrain, town layout, wildlife, music and sound effects are generated in code when the game starts. People are realistic, rigged MakeHuman characters, horses are a detailed rigged model with real animation clips, and buildings wear photoscanned wood, stone and tin. All three are converted from open assets into `build/data/` (see [Credits](CREDITS.md)).
+**A story-driven open-world Western, built from scratch in C++ on its own DirectX 12 engine.**
+
+Winter, 1887. You're Eli Calder, an express guard left for dead in a blizzard on the Sawtooth Pass after the Vane gang hits your stagecoach. A trapper digs you out of the snow. When you can ride again, you go after them, down through mountain camps and frontier towns, toward a reckoning at Dry Creek.
+
+The terrain, towns, wildlife, music and sound effects are all generated in code when the game starts. People are rigged, realistic characters. Horses use a detailed rigged model with real animation clips. Buildings are finished in photoscanned wood, stone and tin.
 
 ### ▶ [Play it in your browser](https://factsweird201-coder.github.io/sundown-ridge/)
 
-No install: the same game runs on any laptop with a WebGPU browser (latest Chrome or Edge on Windows, Mac or ChromeOS, or Safari 26). It downloads about 60 MB the first time.
+No install needed. It runs on any laptop with a WebGPU browser (latest Chrome or Edge on Windows, Mac or ChromeOS, or Safari 26) and downloads about 55 MB the first time.
 
 ![Mirror Lake Overlook](screenshots/06_vista_mirror_lake.jpg)
 
-![Characters](screenshots/09_characters.jpg)
-
 ![Main street](screenshots/13_main_street.jpg)
 
-![Photoscanned wood](screenshots/16_scanned_wood.jpg)
-
 ![Gunfight on horseback](screenshots/15_rider_gunfight.jpg)
+
+![Characters](screenshots/09_characters.jpg)
 
 ![Juniper](screenshots/17_juniper.jpg)
 
 ![Wild horses](screenshots/18_wild_horses.jpg)
 
+## Story mode
+
+Eight chapters, told through cinematic cutscenes and conversations with named characters:
+
+| | Chapter |
+|---|---|
+| I | **Whiteout**: the stagecoach robbery, the blizzard, and waking up in Mose Tanner's cabin |
+| II | **A Stranger in Harlow's Rest**: Sheriff Cole and the bounty on Silas Vane |
+| III | **Smoke at Calloway Farm** |
+| IV | **The Gunsmith's Bargain** |
+| V | **Rattler's Den** |
+| VI | **Fires on the Horizon** |
+| VII | **Sundown at Dry Creek** |
+| VIII | **Spring Thaw** |
+
+The world changes with the story: the snow of the prologue gives way to the spring melt by the end.
+
 ## The frontier
 
-- **About 16 km² to roam**, built procedurally each launch (seed 1234, so everyone gets the same map):
-  - the jagged Sawtooth Peaks to the north, aspen foothills to the west, and red terraced badlands to the south
-  - a winding river feeding Mirror Lake
-  - wagon roads, about 12,600 trees, rock outcrops and wildflower meadows
-- **Harlow's Rest**, a frontier town with:
-  - a hotel, general store, gunsmith, saloon, bank, sheriff's office, livery, church, water tower and a turning windmill
-  - townsfolk who wander, greet you and wave
-- **5 outlaw camps** (Rattler's Den, Cutthroat Ridge, Buzzard Rock, Widow's Bluff, Dry Creek Camp):
-  - outlaws patrol and sit around campfires
-  - they spot you (crouch to sneak), then flank, take cover positions, shoot and reload
-  - cleared camps pay out their stash and respawn after a day and a half of game time
-- **Bounties**: five named outlaws are posted on the sheriff's board. Accept one, track them to their camp, put them down, then collect the reward.
-- **Road ambushes** happen when you ride the roads far from town.
-- **Wildlife**: deer, elk, bison herds, wild horses, circling eagles, and wolf packs that hunt you at night.
-  - Skin what you hunt and sell the pelts at the store.
-- **Your horse, Juniper**, a paint horse with a fitted saddle and bridle:
-  - Whistle for her with H.
-  - Her walk, gallop, idles, grazing, sliding stop and fall are real animation clips, played in step with her speed.
-  - Gaits run from walk to trot, canter and gallop. Gallop drains her stamina.
-  - She rears if you gallop into a wall.
-  - A cinematic camera can auto-ride you to your map waypoint.
-- **Gunplay**:
-  - Cattleman revolver, plus a lever-action rifle you can buy.
-  - Head, body and limb hit zones; reloading; recoil.
-  - **Steady Hand** slows time while you aim.
-- **Economy**:
-  - Store: ammunition, health tonics, horse revivers, the rifle, a long-barrel upgrade and a permanent Steady Hand upgrade.
-  - Saloon: whiskey and a hot meal.
-  - Hotel: sleep until morning or evening, which also saves the game.
-- **12 scenic vistas** on high ground, each marked with a cairn and flag. Finding one plays a cinematic reveal and pays $10.
-- **Day/night cycle and weather**:
-  - A full day lasts 48 minutes.
-  - Weather moves between clear skies, cloud and rain with thunder.
-  - Nights are moonlit and starry, with glowing lamps, windows and campfires, and fireflies.
+- **About 46 km² to roam** (6.8 × 6.8 km), with mountain ranges at the edge you can still climb. It's generated from a fixed seed, so everyone gets the same map:
+  - the Sawtooth Peaks and, beyond them, the glaciers of the High Sawtooth
+  - the forested Bitterroots to the west, aspen foothills, prairie and red terraced badlands
+  - Thunder Canyon, a deep, terraced gorge winding out of the south-east
+  - a river feeding Mirror Lake, and the high road that climbs over the Sawtooth saddle
+  - anything short of a cliff can be climbed, but steep ground is a slow, tiring scramble
+- **Seven towns**, each with its own store, saloon, hotel, livery, sheriff and bounty board:
+
+  | Town | Character |
+  |---|---|
+  | **Harlow's Rest** | The county seat: hotel, general store, gunsmith, saloon, bank, sheriff's office, church, water tower and windmill |
+  | **Elk Pass** | A timber town in the foothills, with a church at the head of the street |
+  | **Copper Gulch** | A dusty mining town with an assay office and miners' cabins |
+  | **Riverbend** | A river town out west |
+  | **Whitepine** | A snowbound silver camp of log cabins at the top of the high road |
+  | **Sweetwater** | Cattle money: a bank, painted houses and a white church |
+  | **Bitter Springs** | An adobe trading post deep in the southern badlands |
+
+- **Every building can be entered**: saloons, stores, sheriff's offices with jail cells, banks, hotels, churches, barns, cabins and houses.
+- **Stagecoach travel** between towns from any livery, priced by distance. Your horse follows behind.
+- **10 homesteads and ranches** along the roads, and **20 scenic vistas** on high ground. Finding a vista plays a cinematic reveal and pays a reward.
+
+## Life on the frontier
+
+- **Talk to anyone.** Greet, chat or antagonize townsfolk. They pass the time of day with each other, give directions to sights worth seeing, and recognise your face if there's a price on your head.
+- **The law only counts what it sees.**
+  - A crime matters only if someone witnesses it. A witness runs for the sheriff, and you can stop them or stare them down before they get there.
+  - Once you're wanted, lawmen ride in and search a red circle around where you were last seen. Leave it and stay out of sight to slip away.
+  - The bounty sticks to your name until you pay it at a sheriff's office or bounty board.
+- **Bounty hunters** come after you while you carry a bounty. They're not lawmen, so shooting them won't make things worse with the law.
+- **Hold-ups.** Aim at someone and press Z to rob them, if you're willing to live with the consequences.
+- **Random encounters on the roads:**
+  - a robbery in progress you can break up
+  - a snakebit traveller who needs a health tonic
+  - road ambushes far from town
+- **9 outlaw camps**: Rattler's Den, Cutthroat Ridge, Buzzard Rock, Widow's Bluff, Dry Creek Camp, Black Pine Hollow, Hangman's Gulch, Coyote Flats and Skull Rock.
+  - Outlaws patrol and sit around campfires.
+  - They spot you (crouch to sneak), then flank, take cover, shoot and reload.
+  - A cleared camp pays out its stash, and the camp fills up again after a day and a half of game time.
+- **9 bounties** on named outlaws, from horse thief Hattie Crowe ($45) to Tobias "Two-Gun" Reed, wanted in three territories ($120). Accept one at the board, track them down and collect the reward.
+- **Wildlife**: deer, elk, bison herds, wild horses, circling eagles, and wolf packs that hunt you at night. Skin what you hunt and sell the pelts.
+
+## Your horse, Juniper
+
+- A paint horse with a fitted saddle and bridle. Whistle for her with **H**.
+- **Bond**: brush, pat and ride her to raise your bond through four levels. Each level gives her more stamina and faster recovery.
+- Gaits run from walk to trot, canter and gallop, all real animation clips played in step with her speed. Galloping drains her stamina.
+- She grazes, makes sliding stops and rears if you gallop into a wall.
+- A cinematic camera can auto-ride you to your map waypoint.
+
+## Gunplay and economy
+
+- Cattleman revolver, plus a lever-action rifle you can buy.
+- Head, body and limb hit zones, reloading, recoil and light aim assist.
+- **Steady Hand** slows time while you aim.
+- **Stores** sell ammunition, health tonics, horse revivers, the rifle, a long-barrel revolver and a permanent Steady Hand upgrade.
+- **Saloons** serve whiskey and a hot meal.
+- **Hotels** let you sleep until morning or evening.
+- **Saving**: the game autosaves, and loading puts you back where you were. If you die, you respawn near where you fell.
+
+## Day, night and weather
+
+- A full day lasts 48 minutes.
+- Weather moves between clear skies, cloud, and rain with thunder.
+- Nights are moonlit and starry, with glowing lamps, windows and campfires, and fireflies.
 - **Photo mode**: free camera, time-of-day scrubbing, five film looks, letterbox and screenshots.
 
 ## Rendering
 
-- Physically based sky with a per-frame sky-view LUT, sun and moon, stars and a Milky Way, and a drifting cloud layer that casts shadows
+- A physically based sky with a per-frame sky-view LUT, sun and moon, stars and the Milky Way. Cumulus clouds drift across it and cast shadows.
 - Three cascades of soft sun shadows
 - Planar water reflections, so the lake mirrors the mountains
-- Water made of analytic directional waves with drifting calm and rough patches, fine ripples and shore foam. Waves too small for a pixel fade out and turn into glint roughness, so the sun's reflection becomes a soft sheen in the distance instead of sparkling.
-- Anti-shimmer: mipmapped, anisotropic noise for all surface detail, plus band-limited cliff strata, road ruts and plank seams. Distant grass thins and widens so it stops flickering.
+- Water made of analytic directional waves, with drifting calm and rough patches, fine ripples and shore foam
 - Quadtree terrain with detail normals, cliff strata, snowlines and wagon ruts
-- GPU grass and wildflowers. Wind gusts roll across the meadows as travelling waves (shared with tree sway), every blade flutters on its own phase and bends along an arc, and the grass brightens where a gust passes.
-- Instanced foliage with level-of-detail cross-fade
-- Realistic people: five rigged MakeHuman characters with skin, eye, hair and clothing textures, GPU-skinned with a 53-bone skeleton.
-  - They are driven by the game's own procedural animation: walking, riding, aiming, sitting, waving and dying. Fingers curl around reins and guns.
-  - Shirts, trousers, boots and hair are re-dyed per character, so a crowd doesn't look cloned.
-  - Hats, gun belts, holsters and guns are fitted to each body.
-  - Beyond 90 m they swap to the lighter procedural figures.
-- Photoscanned building materials (7 Poly Haven sets in a texture array) with normal maps, roughness and AO. Paint tinted per building flakes off to bare boards, and grime, drips and rust are layered on top.
-- Physically based shading for people, gear and buildings: GGX specular with sky reflections, skin with subsurface-style wrap lighting, pores, stubble and drawn-in eyebrows; hair and beards lit along the strands with wispy edges; felt hats, leather, plaid flannel, wool, denim, waxed canvas and sheepskin
-- Buildings made from a building kit: weathered clapboard with peeling paint, board-and-batten barns, round-log cabins with chinking, cased sash windows with real glass, panelled doors, shingle and rusting tin roofs, stone footings, bracketed false fronts with painted sign lettering
+- Anti-shimmer: mipmapped, anisotropic noise for all surface detail, and band-limited cliff strata, road ruts and plank seams
+- GPU grass and wildflowers. Wind gusts roll across the meadows as travelling waves, which the trees share.
+- Instanced foliage (pines, aspens, oaks) with level-of-detail cross-fade
+- Realistic people built from rigged MakeHuman characters, GPU-skinned with a 53-bone skeleton:
+  - They are driven by the game's own procedural animation: walking, riding, aiming, sitting, lying, waving and dying.
+  - Faces are rugged, with stubble and beards. Period clothing has woven fabrics and tailored coats with stitched edges and horn buttons.
+  - Clothes and hair are re-dyed per character, so a crowd doesn't look cloned.
+- Photoscanned building materials, with paint that flakes off to bare boards and layered grime, drips and rust
+- Physically based shading for skin, hair, felt, leather, wool, denim, canvas and sheepskin
 - Particles: campfire flames, embers and smoke, hoof dust, muzzle flashes, tracers, rain and fireflies
 - Point lights for lamps, campfires and muzzle flashes
-- Light shafts, bloom, ACES tone mapping, warm cinematic grading, vignette and film grain, FXAA
+- Light shafts, bloom, ACES tone mapping, cinematic grading, vignette, film grain and anti-aliasing
 
-Measured speed: about 55–60 fps at 1600×900 under GameBridge (Wine + D3DMetal) on an M2 MacBook Air. Native Windows with a DirectX 12 GPU should be faster.
+The browser version runs at a steady 144 fps with about 175 people in the world, on a laptop with a recent GPU.
 
 ## Controls
 
-| Keyboard / mouse | Action | Gamepad |
-|---|---|---|
-| W A S D | Move / steer horse | Left stick |
-| Mouse | Look | Right stick |
-| Shift | Sprint; on horseback tap to spur (gallop) | A |
-| Space | Jump | X |
-| C | Crouch / sneak | B |
-| E | Interact, mount, dismount, loot, skin, shop | Y |
-| H | Whistle for your horse | RB |
-| Q (hold, or tap to lock) or right mouse | Aim | LT |
-| Left mouse | Shoot | RT |
-| R | Reload | X |
-| 1 / 2 / wheel | Revolver / rifle | D-pad left/right |
-| F (while aiming) | Steady Hand (slow time) | LB |
-| T | Drink a health tonic | D-pad up |
-| V (mounted) | Cinematic camera / auto-ride to waypoint | |
-| M | Map (click to set a waypoint, drag to pan, wheel to zoom) | Back |
-| P | Photo mode | |
-| F5 | Quick save | |
-| F12 | Screenshot | |
-| Esc | Pause menu (settings, controls, save, quit) | Start |
-| Alt + Enter | Fullscreen | |
+| Keyboard / mouse | Action |
+|---|---|
+| W A S D | Move / steer horse |
+| Mouse | Look |
+| Shift | Sprint; on horseback, tap to spur (gallop) |
+| Space | Jump |
+| C | Crouch / sneak |
+| E | Interact, mount, dismount, loot, skin, shop |
+| G | Greet, chat, defuse |
+| X | Antagonize |
+| H | Whistle for your horse |
+| B | Brush or pat your horse |
+| Q (hold, or tap to lock) or right mouse | Aim |
+| Left mouse | Shoot |
+| Z (while aiming at someone) | Hold up / rob |
+| R | Reload |
+| 1 / 2 / wheel | Revolver / rifle |
+| F (while aiming) | Steady Hand (slow time) |
+| T | Drink a health tonic |
+| V (mounted) | Cinematic camera / auto-ride to waypoint |
+| M | Map (click to set a waypoint, drag to pan, wheel to zoom) |
+| P | Photo mode |
+| F5 | Quick save |
+| F12 | Screenshot |
+| Esc | Pause menu (settings, controls, save, quit) |
+| Alt + Enter | Fullscreen |
+
+Gamepads (XInput) are fully supported.
 
 ## Building
 
@@ -122,7 +175,7 @@ brew install mingw-w64
 
 ### Rebuilding the asset data
 
-You only need this if you change the characters or materials. The files in `build/data` are already built. Rebuilding needs [Blender](https://www.blender.org) 4.5 with the MPFB 2 extension. Install the MakeHuman asset packs with `tools/mpfb_install_packs.py`.
+You only need this if you change the characters or materials. Rebuilding needs [Blender](https://www.blender.org) 4.5 with the MPFB 2 extension. Install the MakeHuman asset packs with `tools/mpfb_install_packs.py`.
 
 ```bash
 B=~/Applications/Blender.app/Contents/MacOS/Blender
@@ -131,13 +184,13 @@ $B -b -P tools/make_humans.py -- build/data/chars            # all five, or name
 $B -b --factory-startup -P tools/make_horse.py -- build/data/chars   # horse.chr from third_party/horse
 ```
 
-`tools/make_humans.py` defines the five characters (drifter, townsman, elder, rancher, outlaw): body shape, age, skin, hair, eyes and clothes. It exports each one as a `.chr` file containing the skinned mesh, the skeleton (arms posed hanging, to match the game's rest pose) and mipmapped textures.
+`tools/make_humans.py` defines the base characters (drifter, townsman, elder, rancher, outlaw): body shape, age, skin, hair, eyes and clothes. It exports each one as a `.chr` file containing the skinned mesh, the skeleton and mipmapped textures.
 
-`tools/make_horse.py` reads the horse glTF in `third_party/horse` (download it from the Sketchfab page in the credits) and writes `horse.chr` version 2. Besides the mesh and textures, this holds 20 baked animation clips, as per-frame skinning transforms at 30 fps, and named markers: the saddle seat, horn, bit rings, stirrups and body points. It also builds a second, solid coat by recolouring the white paint patches, so wild horses can be dyed any colour.
+`tools/make_horse.py` reads the horse glTF in `third_party/horse` (download it from the Sketchfab page in the credits) and writes `horse.chr`. Besides the mesh and textures, this holds 20 baked animation clips and named markers for the saddle, stirrups and bridle. It also builds a solid-coat variant, so wild horses can be dyed any colour.
 
 ## Running
 
-- **Windows 10/11**: copy `build/SundownRidge.exe` together with the `build/data` folder and run it. You need a DirectX 12 GPU. Without `data/`, the game still runs with procedural people and buildings.
+- **Windows 10/11**: copy `build/SundownRidge.exe` together with the `build/data` folder and run it. You need a DirectX 12 GPU.
 - **Mac via GameBridge**:
 
   ```bash
@@ -146,18 +199,18 @@ $B -b --factory-startup -P tools/make_horse.py -- build/data/chars   # horse.chr
 
 These files are written next to the executable:
 
-- `save.txt`: your saved game (written by the hotel, campfire rests, F5 and quitting)
+- `save.txt`: your saved game
 - `settings.txt`: graphics, audio and input options
-- `Screenshots/`: F12 and photo-mode pictures (BMP)
+- `Screenshots/`: F12 and photo-mode pictures
 - `SundownRidge.log`: startup and performance log
 
-`SundownRidge.exe --models` poses people, the saddled horse and the wildlife in the main street and photographs them up close. It adds two street views, two close-ups of the buildings and three horse scenes: 18 shots, about a minute.
+### Testing options
 
-`--models-from N` starts the showcase at scene N: 11 and 12 are the street views, 13 and 14 are close-ups of a wall and the cabin, 15 is a band of wild horses (grazing, walking, galloping), 16 is Juniper walking and 17 shows the fall. `--skin-debug 1` skips skinned shadows and reflections, and `--skin-debug 2` hides the realistic bodies. Both are for profiling.
-
-Add `--max` to start with the window maximised. Every 10 seconds the log records CPU time per stage, and on native Windows GPU time per render pass. Timestamp queries return zero under D3DMetal.
-
-`SundownRidge.exe --tour` runs an automated tour that drives the game through town, riding, a camp gunfight, wildlife, the map, the store, a vista and night. It saves a screenshot at each stop and then quits. It is useful for testing.
+| Option (desktop) | Browser | What it does |
+|---|---|---|
+| `--tour` | `?tour` | Automated tour through every system: riding, a camp gunfight, wildlife, the map, shops, interiors, the law, all the towns, encounters, the stagecoach and aerial views. Saves a screenshot at each stop. |
+| `--models` | `?models` | Poses people, horses and wildlife in the main street and photographs them up close |
+| `--max` | | Starts with the window maximised |
 
 ## Source layout
 
@@ -166,23 +219,33 @@ Add `--max` to start with the window maximised. Every 10 seconds the log records
 | `src/Gfx.*` | D3D12 device, swap chain, descriptor heaps, upload ring, pipelines |
 | `src/Renderer.*` | All render passes: sky, shadows, reflections, terrain, meshes, grass, water, particles, post-processing, UI |
 | `src/Environment.cpp` | Sun and moon, time of day, weather, exposure |
-| `src/World*.cpp` | Terrain, river, roads, biomes, town, camps, vistas, vegetation, parchment map, collision |
-| `src/Skinned.cpp` | Loads the `.chr` characters and horse, blends baked clips, and draws them with GPU skinning (palettes in a typed buffer, t13) |
-| `tools/*.py` | Blender scripts that build `build/data` from the Poly Haven, MakeHuman and Sketchfab horse assets |
-| `src/Characters.*` | Procedurally modelled and animated people, horses, deer, elk, bison, wolves and birds. Every part is a smooth lofted or sculpted mesh: faces with eyes, brows, lips, hair and beards; dusters with swinging tails; cowboy, bowler and flat hats; revolver, rifle, holster and gun belt; saddle with striped blanket, bedroll and saddlebags; bridle and reins. |
-| `src/Game.cpp` | Player, horse, camera, gunplay, interactions, shops, save/load, photo mode, title |
-| `src/GameWorld.cpp` | Outlaw AI, townsfolk, wildlife AI and spawning, particles, ambience, actor drawing |
-| `src/GameHud.cpp` | HUD (minimap, cores, compass), map, menus, shop, title, loading, photo-mode overlay |
+| `src/World.*`, `src/WorldGen.cpp` | Terrain, mountain ranges, rivers, roads, biomes, towns, camps, homesteads, vistas, collision |
+| `src/WorldMeshes.cpp` | The building kit and props |
+| `src/Interiors.*` | Walk-in interiors for every building type |
+| `src/Story.cpp`, `src/Cutscene.cpp` | The eight-chapter story, objectives and cinematic scenes |
+| `src/Talk.cpp` | Conversations with townsfolk |
+| `src/Law.cpp` | Witnesses, wanted status, lawmen, bounties |
+| `src/Encounters.cpp` | Road encounters, bounty hunters, the stagecoach, horse bond |
+| `src/Characters.*` | Procedurally modelled and animated people, horses, wildlife, clothing, weapons and tack |
+| `src/Skinned.cpp` | Loads the rigged characters and horse, blends baked clips, and draws them with GPU skinning |
+| `src/Game.cpp` | Player, horse, camera, gunplay, interactions, shops, save/load, photo mode |
+| `src/GameWorld.cpp` | Outlaw AI, townsfolk, wildlife AI and spawning, particles, ambience |
+| `src/GameHud.cpp` | HUD, map, menus, shops, title, loading, photo-mode overlay |
 | `src/Audio.*` | XAudio2 with all sounds synthesised: gunshots with echoes, hooves, wolves, guitar score |
-| `src/Ui.*` | GDI-rasterised font atlas and 2D drawing |
-| `shaders/*.hlsl` | Sky, terrain, mesh, grass, water, particles, post-processing, UI |
+| `src/Ui.*` | Font atlas and 2D drawing |
+| `shaders/*.hlsl` | Sky, clouds, terrain, mesh, skin, grass, water, particles, post-processing, UI |
+| `tools/*.py` | Blender scripts that build `build/data` from the open assets |
 
 ## Browser version
 
 `tools/web/` builds the same C++ game for the web (WebAssembly + WebGPU):
 
-- `build_shaders.py` converts the HLSL shaders to WGSL (DXC under Wine → SPIR-V → naga). The result is checked in as `web/gen/shaders.js`.
-- `shrink_data.py` makes a smaller copy of `build/data` (512 px textures) for the download.
+- `build_shaders.py` converts the HLSL shaders to WGSL (DXC → SPIR-V → naga). The result is checked in as `web/gen/shaders.js`.
+- `shrink_data.py` makes a smaller copy of `build/data` for the download.
 - `build_web.sh` compiles with Emscripten into `web/dist/`.
 
-The renderer is unchanged: `src/web/d3d_shim.h` gives it a Direct3D 12-shaped command list, and `web/gfx.js` replays each frame with WebGPU. Platform, audio and fonts have browser versions in `src/web/` and `web/platform.js`.
+The renderer is unchanged: `src/web/d3d_shim.h` gives it a Direct3D 12-shaped command list, and `web/gfx.js` replays each frame with WebGPU.
+
+## Credits
+
+The code, terrain, towns, story, sounds and music are original. The realistic people, the horse and the photoscanned building surfaces come from open assets (Poly Haven, MakeHuman and a CC BY horse model). See [CREDITS.md](CREDITS.md) for the full list and required attributions.
