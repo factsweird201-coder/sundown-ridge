@@ -1100,11 +1100,25 @@ void Game::Respawn() {
     pl.money -= lost;
     pl.health = 100; pl.stamina = 100; pl.healthCore = 60; pl.hurtT = 0;
     pl.revolverAmmo = std::max(pl.revolverAmmo, 12);
-    pl.pos = TownPoint(-92, 13.5f);
-    pl.yaw = g_world.townYaw + PI * 0.5f;
+    // come to near where you fell: a calm spot a short way off, pulled back from any outlaw camp close by
+    Vec3 died = pl.pos, base = died;
+    float campD = 1e9f; Vec3 campAt;
+    for (auto& c : camps) {
+        if (c.cleared || c.place < 0) continue;
+        float d = DistanceXZ(died, g_world.places[c.place].pos);
+        if (d < campD) { campD = d; campAt = g_world.places[c.place].pos; }
+    }
+    if (campD < 150) {
+        Vec3 away = died - campAt; away.y = 0;
+        away = Length(away) > 1 ? Normalize(away) : Vec3(1, 0, 0);
+        base = campAt + away * 150;
+    }
+    pl.pos = RandomLandPoint(base, campD < 150 ? 0.0f : 20.0f, campD < 150 ? 25.0f : 50.0f);
+    pl.pos.y = g_world.FloorHeight(pl.pos.x, pl.pos.z);
+    { Vec3 look = (campD < 150 ? campAt : died) - pl.pos; pl.yaw = Length(Vec3(look.x, 0, look.z)) > 1 ? atan2f(look.x, look.z) : pl.yaw; }
     pl.vel = Vec3(); pl.mounted = false; pl.crouch = false;
-    horse.a.pose.pos = TownPoint(-80, 14); horse.a.pose.yaw = pl.yaw; horse.speed = 0; horse.called = false;
-    env.timeOfDay += 6; if (env.timeOfDay >= 24) { env.timeOfDay -= 24; env.day++; }
+    horse.a.pose.pos = RandomLandPoint(pl.pos, 4, 8); horse.a.pose.yaw = pl.yaw; horse.speed = 0; horse.called = false;
+    env.timeOfDay += 3; if (env.timeOfDay >= 24) { env.timeOfDay -= 24; env.day++; }
     env.Recompute();
     // outlaws regroup
     npcs.erase(std::remove_if(npcs.begin(), npcs.end(), [](const Npc& n) { return n.role == ROLE_OUTLAW || n.role == ROLE_LEADER; }), npcs.end());
@@ -1113,7 +1127,7 @@ void Game::Respawn() {
     state = GS_PLAY; timeScale = 1; fadeIn = 1;
     camYaw = pl.yaw;
     g_audio.SetMusic(MUSIC_CALM);
-    Notify("Harlow's Rest", Format("The doctor patched you up. It cost you $%d.", lost), 6);
+    Notify("You came to", lost > 0 ? Format("Bruised, bandaged, and $%d lighter.", lost) : "Bruised and bandaged, but breathing.", 6);
     StoryOnRespawn();
 }
 

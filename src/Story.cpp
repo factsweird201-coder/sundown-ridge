@@ -199,13 +199,11 @@ void Game::StoryOnRespawn() {
         npcs.erase(std::remove_if(npcs.begin(), npcs.end(), [](const Npc& n) { return n.camp == CAMP_RAIDERS; }), npcs.end());
         stage = 0;
     }
-    if (chapter == 1) {   // Mose patched you up, not the Harlow doctor
-        pl.pos = MoseOutside() + YawToDir(g_world.tannerYaw + PI) * 2.0f; pl.pos.y = g_world.Height(pl.pos.x, pl.pos.z);
-        if (!horseLost) { horse.a.pose.pos = MuleSpot() + Vec3(2, 0, 2); horse.a.pose.pos.y = g_world.Height(horse.a.pose.pos.x, horse.a.pose.pos.z); }
-        else horse.a.pose.pos = JuniperSpot();
+    if (chapter == 1) {   // Mose came looking and patched you up where you lay
+        if (horseLost) horse.a.pose.pos = JuniperSpot();
         if (stage == 2) storyFlags &= ~F_WOLVES;
         notes.clear();
-        Notify("Tanner's Cabin", "Mose stitched you up and poured whiskey on it. Mostly on it.", 6);
+        Notify("You came to", "Mose found you, stitched you up and poured whiskey on it. Mostly on it.", 6);
     }
     dialogT = 0; talkTarget = -1; talkStory = 0;
     StoryRefresh();

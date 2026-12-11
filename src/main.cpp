@@ -414,6 +414,15 @@ static void Tour(float t, float prevT) {
     if (at(271)) shot("ending: closing shot");
     if (at(272)) { G.SkipCutscene(); }
     if (at(275)) shot("the end card");
+    // dying near an outlaw camp: you come to a short way off, out of the camp's sight
+    static Vec3 s_died, s_camp;
+    if (at(276)) { G.state = GS_PLAY; G.screen = SCR_NONE; G.cardT = -1; G.dialogT = 0; G.StoryChapter(5); G.cardT = -1;
+                   G.camps[0].cleared = false; s_camp = g_world.places[G.camps[0].place].pos;
+                   Vec2 off(30, 12); s_died = s_camp + Vec3(off.x, 0, off.y); place(s_died, 0, false); s_died = G.pl.pos; G.KillPlayer(); }
+    if (at(277)) { G.Respawn();
+                   LOG("TOUR respawn: died %.0f m from the camp, came to %.0f m from the camp and %.0f m from where he fell",
+                       DistanceXZ(s_died, s_camp), DistanceXZ(G.pl.pos, s_camp), DistanceXZ(G.pl.pos, s_died)); }
+    if (at(279)) shot("respawn near where you fell");
 }
 
 // Model viewer for testing (--models): poses people and animals in the main street
@@ -672,7 +681,7 @@ static bool RunFrame() {
         }
         if (jumpAt > 5 && prev < 5 && autoT >= 5) { autoT = jumpAt - 1.0f; prev = autoT - 0.01f; }
         Tour(autoT, prev);
-        if (autoT > 276) return false;
+        if (autoT > 280) return false;
     }
     if (models) {
         float prev = autoT;
