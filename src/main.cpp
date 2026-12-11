@@ -428,7 +428,7 @@ static void Tour(float t, float prevT) {
 // Model viewer for testing (--models): poses people and animals in the main street
 // and photographs them close up with the photo-mode camera.
 static int g_modelScene = -1;
-static int g_modelFirst = 0, g_modelCount = 24;   // --models-from N: start at scene N
+static int g_modelFirst = 0, g_modelCount = 25;   // --models-from N: start at scene N
 static float g_modelT = 0;
 static Outfit g_mo[3];
 static Vec3 ModelPt(float along, float side) { Vec3 p = g_game.TownPoint(-20 + along, side); p.y = g_world.Height(p.x, p.z); return p; }
@@ -489,6 +489,7 @@ static void Models(float t, float prevT) {
     case 18: case 19: case 20: case 21: ModelLook(ModelPt(0.0f, -7.5f) + up * 1.0f, ModelPt(0.0f, 0) + up * 0.85f, 46); break;   // animation strips
     case 22: ModelLook(ModelPt(0.5f, -10.5f) + up * 1.3f, ModelPt(0.5f, 0) + up * 0.7f, 50); break;
     case 23: ModelLook(ModelPt(0.0f, -7.5f) + up * 1.2f, ModelPt(0.0f, 0) + up * 1.0f, 46); break;   // rifle carry / aim
+    case 24: ModelLook(ModelPt(2.4f, -2.6f) + up * 1.3f, ModelPt(0.6f, 0) + up * 0.8f, 44); break;   // saddled paint grazing, head-on
     default: break;
     }
     (void)ya;
@@ -600,6 +601,12 @@ static void DrawModelScene() {
         q.pos = ModelPt(0.8f, 0); q.speed = 11.0f; q.phase = t * 1.9f + 0.6f; g_chars.DrawQuadruped(r, SP_DEER, q, deer, 0, nullptr, 8, false);
         q.pos = ModelPt(3.6f, 0); q.speed = 4.0f; q.phase = t * 1.2f; g_chars.DrawQuadruped(r, SP_WOLF, q, wolf, 0, nullptr, 8, false);
         q.pos = ModelPt(6.2f, 0.6f); q.speed = 0; q.death = 0.45f; g_chars.DrawQuadruped(r, SP_DEER, q, deer, 0, nullptr, 8, false);
+        break;
+    }
+    case 24: {   // a saddled paint grazing: head down, reins hanging
+        HorseLook paint = bay; paint.blaze = true;
+        QuadPose q; q.pos = ModelPt(0, 0); q.yaw = ya; q.headLow = 1.0f; q.saddled = true;
+        g_chars.DrawQuadruped(r, SP_HORSE, q, paint, 0, nullptr, 4, false);
         break;
     }
     case 16: {   // Juniper walking, saddled, no rider
@@ -757,7 +764,10 @@ int main() {
     bool maximize = false;
     // ?tour runs the scripted screenshot tour (shots are POSTed to tools/web/devserver.py)
     s_tour = EM_ASM_INT({ return location.search.indexOf('tour') >= 0 ? 1 : 0; }) != 0;
-    g_game.noAutosave = s_tour;
+    // ?models runs the model viewer (&from=N starts at scene N)
+    s_models = EM_ASM_INT({ return location.search.indexOf('models') >= 0 ? 1 : 0; }) != 0;
+    if (s_models) g_modelFirst = EM_ASM_INT({ const m = location.search.match(/from=(\d+)/); return m ? parseInt(m[1]) : 0; });
+    g_game.noAutosave = s_tour || s_models;
     if (s_tour) EM_ASM({ fetch('tourstart', { method: 'POST' }).catch(() => {}); });
 #else
 int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {

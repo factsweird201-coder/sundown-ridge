@@ -941,13 +941,21 @@ void Characters::LoadHorse(Renderer& r) {
         one.Add(m.clips[clip], f / m.clips[clip].fps, 1);
         return one.Bone(H.poll.bone).TransformPoint(H.poll.pos).y;
     };
-    if (H.eat >= 0) {   // grazing: the stretch of the eat clip with the muzzle down in the grass
+    if (H.eat >= 0) {   // grazing: the stretch of the eat clip with the muzzle in the grass, reaching forward
+        // (the lowest poll is the head tucked back between the knees, which reads as a broken neck)
         const SkinClip& c = m.clips[H.eat];
+        auto muzzle = [&](u32 f) { SkinPose one; one.Reset(m.bones.size()); one.Add(c, f / c.fps, 1); return one.Bone(H.muzzle.bone).TransformPoint(H.muzzle.pos); };
         float lo = 1e9f;
-        for (u32 f = 0; f < c.frames; f++) lo = std::min(lo, pollY(H.eat, f));
-        int a = -1, b = -1;
-        for (u32 f = 0; f < c.frames; f++) if (pollY(H.eat, f) < lo + 0.12f) { if (a < 0) a = f; b = f; }
+        std::vector<Vec3> mz(c.frames);
+        for (u32 f = 0; f < c.frames; f++) { mz[f] = muzzle(f); lo = std::min(lo, mz[f].y); }
+        auto score = [&](u32 f) { return mz[f].z - 3.0f * std::max(0.0f, mz[f].y - lo - 0.06f); };
+        u32 best = 0;
+        for (u32 f = 0; f < c.frames; f++) if (score(f) > score(best)) best = f;
+        u32 a = best, b = best;
+        while (a > 0 && score(a - 1) > score(best) - 0.12f) a--;
+        while (b + 1 < c.frames && score(b + 1) > score(best) - 0.12f) b++;
         H.eatA = a / c.fps; H.eatB = b / c.fps;
+        LogWrite("chr: horse grazes on eat frames %u-%u of %u (muzzle y %.2f z %.2f; lowest y %.2f)", a, b, c.frames, mz[best].y, mz[best].z, lo);
     }
     if (H.stop >= 0) {   // the sliding stop rears up: find its tallest moment for spooks and bumps
         const SkinClip& c = m.clips[H.stop];

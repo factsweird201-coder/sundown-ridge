@@ -38,7 +38,7 @@ float4 TerrainShadowVS(VIn v, float4 patch : PATCH) : SV_Position
     return mul(float4(w, 1), m);
 }
 
-float3 DetailNormal(float2 xz, float3 N, float dist, float rockiness)
+float3 DetailNormalPlane(float2 xz, float3 N, float3 T, float3 B, float dist, float rockiness)
 {
     // perturb with multi-scale noise gradients (fade out with distance)
     float e = 0.02;
@@ -48,8 +48,28 @@ float3 DetailNormal(float2 xz, float3 N, float dist, float rockiness)
     float2 g = float2(b1 - a1, c1 - a1) * (0.8 + rockiness * 1.5) + float2(b2 - a2, c2 - a2) * (0.35 + rockiness) * saturate(1 - dist / 220.0);
     float a3 = NoiseP(uv3), b3 = NoiseP(uv3 + float2(e, 0)), c3 = NoiseP(uv3 + float2(0, e));
     g += float2(b3 - a3, c3 - a3) * 0.25 * saturate(1 - dist / 60.0);
-    float3 T = normalize(float3(1, 0, 0) - N * N.x), B = normalize(cross(T, N));
     return normalize(N - (T * g.x + B * g.y) * 2.2 * saturate(1.2 - dist / 2500.0));
+}
+// cliffs take their bumps in the plane of the face: noise looked up in x/z alone is constant down a
+// vertical wall and smeared every cliff into long vertical streaks
+float3 DetailNormal(float3 P, float3 N, float dist, float rockiness)
+{
+    float steep = saturate((1 - N.y) * 2.4 - 0.5);
+    float3 res = 0;
+    if (steep < 0.99)
+    {
+        float3 T = normalize(float3(1, 0, 0) - N * N.x), B = normalize(cross(T, N));
+        res += DetailNormalPlane(P.xz, N, T, B, dist, rockiness) * (1 - steep);
+    }
+    if (steep > 0.01)
+    {
+        float2 hz = normalize(N.xz + float2(1e-4, 0));
+        float3 T = float3(-hz.y, 0, hz.x);                 // along the face, level
+        float3 B = normalize(cross(N, T));                 // up the face
+        float2 fuv = float2(dot(P.xz, float2(-hz.y, hz.x)), P.y * 1.3);
+        res += DetailNormalPlane(fuv, N, T, B, dist, rockiness) * steep;
+    }
+    return normalize(res);
 }
 
 // Curvature of the height field (m): > 0 in gullies and hollows, < 0 on ridges and spurs.
@@ -66,7 +86,8 @@ float SnowCover(float3 P, float slope, float n1)
 {
     float snowLine = SnowLineAt(P) + n1 * 90.0;
     float above = saturate((P.y - snowLine) / 70.0);
-    float hold = saturate((0.48 - slope) * 4.0 + (P.y - snowLine) / 600.0);
+    // altitude helps snow cling, but never onto sheer faces: high peaks keep dark rock ribs and buttresses
+    float hold = saturate((0.48 - slope) * 4.0 + min((P.y - snowLine) / 600.0, 0.55));
     float couloir = saturate(gCurv * 0.22 - 0.15) * saturate((P.y - snowLine + 60.0) / 120.0);
     float spur = saturate(-gCurv * 0.25);
     return saturate(above * hold + couloir) * (1.0 - spur * 0.8);
@@ -243,7 +264,7 @@ float4 TerrainPS(VOut i) : SV_Target
     gCurv = TerrainCurv(P.xz, hTrue, 6.0) + TerrainCurv(P.xz, hTrue, 18.0) * 0.5;
     float rockW, spec;
     float3 albedo = TerrainAlbedo(P, Ng, bio, dist, rockW, spec);
-    float3 N = DetailNormal(P.xz, Ng, dist, rockW);
+    float3 N = DetailNormal(P, Ng, dist, rockW);
     float texAO = 1, specPow = 24.0;
     if (lightInfo.y > 0.5 && dist < 2600.0)
     {
@@ -303,7 +324,11 @@ float4 TerrainPS(VOut i) : SV_Target
         // the tiling scan repeats visibly across distant slopes: its contrast falls off with distance
         // on soil (rock keeps its texture, it reads as structure rather than a grid)
         float tileFade = lerp(lerp(1.0, 0.12, saturate((dist - 35.0) / 240.0)), 1.0, rockW);
-        float3 ratio = lerp(1.0, clamp(g.alb, 0.0, 3.0), fade * tileFade);
+        float3 gr = clamp(g.alb, 0.0, 3.0);
+        // soil scans carry their own hue (lilac grit, blue-grey pebbles) that read as purple blotches on the
+        // golden ground: keep their light and shade but mostly drop their colour; rock and snow keep theirs
+        gr = lerp(Luma(gr).xxx, gr, lerp(0.3, 1.0, saturate(max(rockW, snow) * 1.5)));
+        float3 ratio = lerp(1.0, gr, fade * tileFade);
         // keep the rock and snow scans' own colours, tint the soil toward the biome palette
         albedo *= ratio;
         texAO = lerp(1.0, lerp(1.0, g.ao, 0.8), fade);

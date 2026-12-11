@@ -252,7 +252,8 @@ float CloudDensity(float2 xz)
     return saturate((n - (1.0 - cov) * 0.75 - 0.08) * 3.0);
 }
 // ---- volumetric cumulus (lightInfo.z = 1 when the volumetric clouds are on)
-static const float kCloudBase = 1700.0, kCloudTop = 4300.0;
+// fair-weather cumulus: a ~1.5 km deep layer (the old 2.6 km slab stood clouds up like smoke columns)
+static const float kCloudBase = 1700.0, kCloudTop = 3250.0;
 float Remap(float v, float a, float b, float c, float d) { return c + (v - a) / (b - a) * (d - c); }
 float2 CloudWind() { return windInfo.xy * misc.y; }
 // x coverage 0..1, y cloud type (0 low puffy .. 1 towering)
@@ -268,8 +269,8 @@ float2 CloudWeather(float2 xz)
 // rounded bases, billowing tops; towers reach further up
 float CloudHeightGrad(float h, float type)
 {
-    float top = lerp(0.26, 1.0, type * type * type);
-    return saturate(Remap(h, 0.0, 0.08, 0, 1)) * saturate(Remap(h, top * 0.55, top, 1, 0));
+    float top = lerp(0.45, 1.0, type * type * type);
+    return saturate(Remap(h, 0.0, 0.1, 0, 1)) * saturate(Remap(h, top * 0.45, top, 1, 0));
 }
 float CloudDensity3D(float3 p, float alt, bool detail)
 {
@@ -279,7 +280,7 @@ float CloudDensity3D(float3 p, float alt, bool detail)
     if (w.x < 0.01) return 0;
     float3 q = p + float3(CloudWind().x, 0, CloudWind().y) * 1.0;
     q.y -= camPos.w * 0.0;
-    float4 n = tCloudNoise.SampleLevel(sWrap, q * float3(1.0 / 5200.0, 1.0 / 2600.0, 1.0 / 5200.0), 0);   // wider than tall
+    float4 n = tCloudNoise.SampleLevel(sWrap, q * float3(1.0 / 6800.0, 1.0 / 1900.0, 1.0 / 6800.0), 0);   // broad heaps, not columns
     float fbm = n.g * 0.625 + n.b * 0.25 + n.a * 0.125;
     float shape = Remap(n.r, -(1 - fbm), 1, 0, 1);
     float d = saturate(Remap(shape * CloudHeightGrad(h, w.y), 1 - w.x, 1, 0, 1));

@@ -1041,26 +1041,30 @@ void Aspen(MeshBuilder& mb, Rng& rng, float height, int leafLayer, bool lod) {
 }
 
 // Oak: thick short trunk, spreading limbs, broad clumped crown.
-void Oak(MeshBuilder& mb, Rng& rng, float height, bool lod) {
+// spread > 1 widens the crown into a valley-oak umbrella; nl lobes give each variant its own silhouette
+void Oak(MeshBuilder& mb, Rng& rng, float height, bool lod, float spread = 1.0f, int nl = 5) {
     const Vec3 bark(0.24f, 0.19f, 0.14f);
-    Limb(mb, Vec3(0, -0.3f, 0), Vec3(0, height * 0.42f, 0), 0.55f, 0.38f, lod ? 6 : 10, bark, kBarkLeaf, 0, 0.02f, lod ? 1 : 3, &rng, 0.06f);
+    float trunkTop = height * Lerp(0.42f, 0.34f, Saturate(spread - 1.0f));
+    Limb(mb, Vec3(0, -0.3f, 0), Vec3(0, trunkTop, 0), 0.55f, 0.38f, lod ? 6 : 10, bark, kBarkLeaf, 0, 0.02f, lod ? 1 : 3, &rng, 0.06f);
     std::vector<Crown> lobes;
-    int nl = 5;
     for (int i = 0; i < nl; i++) {
         float a = i * TAU / nl + rng.Range(-0.4f, 0.4f);
-        float rr = height * rng.Range(0.2f, 0.32f);
-        Vec3 c(cosf(a) * rr, height * rng.Range(0.6f, 0.78f), sinf(a) * rr);
-        lobes.push_back({c, Vec3(height * 0.22f, height * 0.15f, height * 0.22f)});
-        Vec3 r0(0, height * 0.4f, 0);
+        float rr = height * rng.Range(0.2f, 0.34f) * spread;
+        // outer lobes sit lower and flatter, so the crown droops at its edge instead of reading as a ball
+        float y = height * (rng.Range(0.6f, 0.78f) - 0.08f * (spread - 1.0f) - 0.05f * (rr / (height * 0.34f * spread)));
+        Vec3 c(cosf(a) * rr, y, sinf(a) * rr);
+        float lr = height * rng.Range(0.17f, 0.25f);
+        lobes.push_back({c, Vec3(lr, lr * rng.Range(0.6f, 0.8f), lr)});
+        Vec3 r0(0, trunkTop * 0.95f, 0);
         if (!lod) {
             Vec3 mid = Lerp(r0, c, 0.55f) + Vec3(0, height * 0.04f, 0);
             Limb(mb, r0, mid, 0.26f, 0.15f, 6, bark, kBarkLeaf, 0.02f, 0.06f);
             Limb(mb, mid, c, 0.15f, 0.05f, 5, bark, kBarkLeaf, 0.06f, 0.14f);
         }
     }
-    lobes.push_back({Vec3(0, height * 0.85f, 0), Vec3(height * 0.24f, height * 0.16f, height * 0.24f)});
-    Crown whole{Vec3(0, height * 0.7f, 0), Vec3(height * 0.48f, height * 0.3f, height * 0.48f)};
-    int cards = lod ? 22 : 120;
+    lobes.push_back({Vec3(rng.Range(-0.05f, 0.05f) * height, height * 0.85f, rng.Range(-0.05f, 0.05f) * height), Vec3(height * 0.24f, height * 0.16f, height * 0.24f)});
+    Crown whole{Vec3(0, height * 0.7f, 0), Vec3(height * 0.48f * spread, height * 0.3f, height * 0.48f * spread)};
+    int cards = lod ? 34 : (int)(120 * spread);
     for (int i = 0; i < cards; i++) {
         const Crown& L0 = lobes[i % lobes.size()];
         Vec3 q = rng.InSphere();
@@ -1068,7 +1072,7 @@ void Oak(MeshBuilder& mb, Rng& rng, float height, bool lod) {
         Vec3 pos = L0.c + Vec3(q.x * L0.r.x, q.y * L0.r.y, q.z * L0.r.z);
         Vec3 out = Normalize((pos - whole.c) * 0.6f + Normalize(q + Vec3(0, 0.3f, 0)));
         Vec3 side = Normalize(Cross(rng.OnSphere(), out));
-        float L = (lod ? 3.8f : 2.2f) * rng.Range(0.85f, 1.2f) * height / 11.0f;
+        float L = (lod ? 3.2f : 2.2f) * rng.Range(0.85f, 1.2f) * height / 11.0f;
         Vec3 b = pos - out * L * 0.35f;
         Vec3 qw = pos - whole.c;
         float shell = Clamp(Length(Vec3(qw.x / whole.r.x, qw.y / whole.r.y, qw.z / whole.r.z)), 0.0f, 1.2f);
@@ -1090,8 +1094,15 @@ void World::BuildMeshes(Renderer& r) {
     mb.Clear(); Aspen(mb, rng, 10.0f, 2, false); m.aspen[0] = r.AddMesh(mb, "aspenGold");
     mb.Clear(); Aspen(mb, rng, 9.0f, 1, false); m.aspen[1] = r.AddMesh(mb, "aspenGreen");
     mb.Clear(); Aspen(mb, rng, 10.0f, 2, true); m.aspenLod = r.AddMesh(mb, "aspenLod");
-    mb.Clear(); Oak(mb, rng, 11.0f, false); m.oak = r.AddMesh(mb, "oak");
-    mb.Clear(); Oak(mb, rng, 11.0f, true); m.oakLod = r.AddMesh(mb, "oakLod");
+    // three oaks (round, broad valley oak, tall and uneven); each LOD is grown from its own seed
+    {
+        static const struct { u32 seed; float h, spread; int lobes; } kOak[3] = {{311, 11.0f, 1.0f, 5}, {529, 10.0f, 1.45f, 7}, {877, 12.5f, 0.85f, 4}};
+        for (int k = 0; k < 3; k++) {
+            Rng a(kOak[k].seed), b(kOak[k].seed);
+            mb.Clear(); Oak(mb, a, kOak[k].h, false, kOak[k].spread, kOak[k].lobes); m.oak[k] = r.AddMesh(mb, k == 0 ? "oak" : (k == 1 ? "oakBroad" : "oakTall"));
+            mb.Clear(); Oak(mb, b, kOak[k].h, true, kOak[k].spread, kOak[k].lobes); m.oakLod[k] = r.AddMesh(mb, k == 0 ? "oakLod" : (k == 1 ? "oakBroadLod" : "oakTallLod"));
+        }
+    }
     {   // dead tree
         mb.Clear();
         mb.Cylinder(Mat4::Identity(), 0.3f, 0.12f, 7.0f, 6, Vec3(0.30f, 0.27f, 0.24f), false);

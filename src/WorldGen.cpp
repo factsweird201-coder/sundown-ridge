@@ -580,7 +580,8 @@ void World::PlaceVegetation(Rng& rng) {
                     p.mesh = m.pine[rng.Int(0, 2)]; p.lodMesh = m.pineLod; p.collide = 0.4f * p.scale; p.height = 14; p.bound = 9 * p.scale;
                     p.scale *= 1.1f;
                 } else {
-                    p.mesh = m.oak; p.lodMesh = m.oakLod; p.collide = 0.55f * p.scale; p.height = 10; p.bound = 9 * p.scale;
+                    int ov = (int)fabsf(px * 0.37f + pz * 0.61f) % 3;   // variant from position: the world rng stays as it was
+                    p.mesh = m.oak[ov]; p.lodMesh = m.oakLod[ov]; p.collide = 0.55f * p.scale; p.height = 10; p.bound = 9 * p.scale;
                 }
                 p.tint = Vec3(rng.Range(0.88f, 1.1f), rng.Range(0.9f, 1.08f), rng.Range(0.9f, 1.05f));
                 p.drawDist = 1600;
@@ -591,7 +592,8 @@ void World::PlaceVegetation(Rng& rng) {
                 // open prairie: lone oaks (lovely silhouettes), riverside cottonwoods, sage, rocks
                 float pOak = 0.0035f + meadow * 0.022f;
                 if (r < pOak) {
-                    p.mesh = m.oak; p.lodMesh = m.oakLod; p.kind = PK_TREE; p.wind = 1.0f; p.scale = rng.Range(0.9f, 1.5f);
+                    int ov = (int)fabsf(px * 0.37f + pz * 0.61f) % 3;
+                    p.mesh = m.oak[ov]; p.lodMesh = m.oakLod[ov]; p.kind = PK_TREE; p.wind = 1.0f; p.scale = rng.Range(0.9f, 1.5f);
                     p.collide = 0.55f * p.scale; p.height = 10; p.bound = 9 * p.scale; p.drawDist = 2200; placed = true; counts[0]++;
                 } else if (r < pOak + 0.018f * (1 - meadow)) {
                     p.mesh = m.shrub; p.kind = PK_BUSH; p.wind = 0.6f; p.drawDist = 320; p.bound = 1.2f; p.material = MAT_FOLIAGE; placed = true; counts[4]++;

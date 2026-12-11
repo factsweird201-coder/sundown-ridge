@@ -104,7 +104,7 @@ public:
 
     // mesh ids
     struct {
-        int pine[3], pineLod, aspen[2], aspenLod, oak, oakLod, deadTree, cactus, shrub, juniper, rock[4], log, grassTuft;
+        int pine[3], pineLod, aspen[2], aspenLod, oak[3], oakLod[3], deadTree, cactus, shrub, juniper, rock[4], log, grassTuft;
         int saloon, store, sheriff, hotel, house[2], barn, church, waterTower, windmillBase, windmillBlades, stable;
         int bank, boardwalk, hitchPost, barrel, crate, lamp, wagon, fence, tent, campfire, cabin, cairn, flag, signpost, bounty;
         int bigRock, mesa, trough, well, bench, coach, coachBody, coachWheelBig, coachWheelSmall;
