@@ -85,10 +85,25 @@ FACES = {
 }
 
 
+# A layer of soft tissue over the bones: full cheeks and temples instead of hollows, a softer jaw and cheekbones,
+# so the faces read lived-in rather than starved. Hollowing targets are dropped; the rest of the rugged set stays.
+SOFT = {"l-cheek-volume-incr": 0.4, "r-cheek-volume-incr": 0.4, "l-cheek-inner-incr": 0.3, "r-cheek-inner-incr": 0.3,
+        "head-fat-incr": 0.35, "forehead-temple-incr": 0.2}
+HOLLOW = ("l-cheek-volume-decr", "r-cheek-volume-decr", "l-cheek-inner-decr", "r-cheek-inner-decr", "forehead-temple-decr")
+SOFTEN = {"l-cheek-bones-incr": 0.5, "r-cheek-bones-incr": 0.5, "chin-bones-incr": 0.5, "head-square": 0.6}
+
+
 def face_targets(name):
     rug, extra = FACES.get(name, (1.0, {}))
     t = {k: v * rug for k, v in RUGGED.items()}
     t.update(extra)
+    for k in HOLLOW:
+        t.pop(k, None)
+    for k, f in SOFTEN.items():
+        if k in t:
+            t[k] *= f
+    for k, v in SOFT.items():
+        t[k] = max(t.get(k, 0.0), v)
     return [{"target": k, "value": float(min(v, 1.0))} for k, v in t.items()]
 
 
