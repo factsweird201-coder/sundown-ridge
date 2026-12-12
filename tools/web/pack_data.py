@@ -15,8 +15,8 @@ loaders don't change. Mip levels are stored as they were made (coverage-kept alp
                    2 flat -> u8 channel, u8 value
 Small mips (under 16 px) go in the gzip stream raw.
 
-Limits (env): MAX_TEX (world texture arrays, default 1024), MAX_CHR (character skin colour, 1024; other colour
-maps half), MAX_NRM (character normal maps, 512). Quality: Q_RGB 88, Q_GREY 90.
+Limits (env): MAX_TEX (world texture arrays, default 1024), MAX_CHR (character skin and hair colour, 1024; brows,
+lashes and eyes half), MAX_CLOTH (clothing colour, 1024), MAX_NRM (character normal maps, 512). Quality: Q_RGB 88, Q_GREY 90.
 """
 import os, struct, subprocess, sys, tempfile, gzip, hashlib
 from concurrent.futures import ThreadPoolExecutor
@@ -27,6 +27,7 @@ DST = os.environ.get('PK_OUT', os.path.join(ROOT, 'web', 'dist', 'data'))
 MAX_TEX = int(os.environ.get('MAX_TEX', 1024))
 MAX_CHR = int(os.environ.get('MAX_CHR', 1024))
 MAX_NRM = int(os.environ.get('MAX_NRM', 512))
+MAX_CLOTH = int(os.environ.get('MAX_CLOTH', 1024))
 Q_RGB, Q_GREY = int(os.environ.get('Q_RGB', 88)), int(os.environ.get('Q_GREY', 90))
 SMALL = 16
 TMP = tempfile.mkdtemp(prefix='srpk-')
@@ -127,16 +128,16 @@ def pack_chr(src):
     for _ in range(textures):
         w, h, mips, kind = struct.unpack_from('<4I', d, p); p += 16
         n = chain_bytes(w, h, mips)
-        # skin (exported at 2048) keeps 1024; clothing, hair and every normal map go to half that: their fine
-        # detail comes from the shader (woven fabric, pores), and five people's full sets would not fit in a browser
+        # skin (exported at 2048) keeps 1024; normal maps go to half that (their fine detail is re-made in the shader:
+        # woven fabric, pores), and so do the mostly empty brow and lash cards
         lim = (MAX_CHR if w >= 2048 else MAX_CHR // 2) if kind == 0 else MAX_NRM
         if kind == 0 and w >= 1024:
-            # head hair (alpha-cut, about half covered) keeps full size: halved, its strands smear into a helmet;
-            # brows and lashes are mostly empty and stay at half
             a = d[p + 3:p + w * h * 4:4 * 61]
             cover = sum(1 for b in a if b > 128) / max(1, len(a))
             if 0.25 < cover < 0.9:
-                lim = MAX_CHR
+                lim = MAX_CHR        # head hair (alpha-cut, about half covered): halved, its strands smear into a helmet
+            elif cover >= 0.9:
+                lim = MAX_CLOTH      # clothing: its stitching, seams, sweat and wear are drawn texel-thin
         drop = 0
         while mips - drop > 1 and max(w >> drop, h >> drop) > lim:
             drop += 1

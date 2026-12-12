@@ -76,7 +76,7 @@ public:
     Vec3 MuzzlePos(const HumanPose& p, const Mat4* rideFrame = nullptr) const;
 private:
     struct HumanMeshes {
-        int thigh = -1, shin = -1, boot = -1, pelvis = -1, torso = -1, coat = -1, tailL = -1, tailR = -1, belt = -1, gunbelt = -1, holster = -1;
+        int thigh = -1, shin = -1, boot = -1, pelvis = -1, torso = -1, coat = -1, tailL = -1, tailR = -1, belt = -1, gunbelt = -1, gunbeltBrass = -1, holster = -1, pouch = -1;
         int upperArm = -1, forearm = -1, handOpen[2] = {-1, -1}, fist[2] = {-1, -1}, neck = -1, head = -1, eyes = -1, hair = -1, beard = -1, bandana = -1, neckerchief = -1;
         int hatCowboy = -1, hatBowler = -1, hatFlat = -1, collar = -1;
     } H;

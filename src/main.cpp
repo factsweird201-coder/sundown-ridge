@@ -428,7 +428,7 @@ static void Tour(float t, float prevT) {
 // Model viewer for testing (--models): poses people and animals in the main street
 // and photographs them close up with the photo-mode camera.
 static int g_modelScene = -1;
-static int g_modelFirst = 0, g_modelCount = 27;   // --models-from N: start at scene N
+static int g_modelFirst = 0, g_modelCount = 32;   // --models-from N: start at scene N
 static float g_modelT = 0;
 static Outfit g_mo[3];
 static Vec3 ModelPt(float along, float side) { Vec3 p = g_game.TownPoint(-20 + along, side); p.y = g_world.Height(p.x, p.z); return p; }
@@ -496,6 +496,11 @@ static void Models(float t, float prevT) {
     case 24: ModelLook(ModelPt(2.4f, -2.6f) + up * 1.3f, ModelPt(0.6f, 0) + up * 0.8f, 44); break;   // saddled paint grazing, head-on
     case 25: ModelLook(ModelPt(-0.55f, -0.75f) + up * 0.95f, ModelPt(-0.22f, 0) + up * 0.86f, 30); break;   // hands, relaxed
     case 26: ModelLook(ModelPt(-0.55f, -0.65f) + up * 1.95f, ModelPt(0, 0) + up * 1.62f, 34); break;      // hair from above-front
+    case 27: ModelLook(ModelPt(0.35f, -2.3f) + up * 1.25f, ModelPt(0, 0) + up * 0.98f, 40); break;        // clothing: full body, front
+    case 28: ModelLook(ModelPt(-1.3f, 1.7f) + up * 1.35f, ModelPt(0, 0) + up * 1.0f, 40); break;          // clothing: three-quarter back
+    case 29: ModelLook(ModelPt(0, -2.2f) + up * 1.64f, ModelPt(0, 0.1f) + up * 1.6f, 36); break;           // the five faces, bare-headed
+    case 30: ModelLook(ModelPt(0.12f, -0.62f) + up * 1.6f, ModelPt(0, 0) + up * 1.58f, 30); break;        // elder, close
+    case 31: ModelLook(ModelPt(-0.15f, -0.62f) + up * 1.67f, ModelPt(0, 0) + up * 1.65f, 30); break;       // rancher, close
     default: break;
     }
     (void)ya;
@@ -523,6 +528,24 @@ static void DrawModelScene() {
     case 25:
         human(ModelPt(0, 0), yc, 1, 0, 1, false);
         break;
+    case 27: case 28: {
+        // the player's own outfit, coat off so the shirt shows, beside the coated townsman
+        Outfit o = g_mo[0]; o.hasCoat = false; o.hasVest = false;
+        HumanPose hp; hp.pos = ModelPt(-0.35f, 0); hp.yaw = yc; hp.weapon = 1; g_chars.DrawHuman(r, hp, o, 0, nullptr, 5);
+        human(ModelPt(0.55f, 0.15f), yc - 0.35f, 2, 0, 0, false);
+        break;
+    }
+    case 29:
+        for (int b = 0; b < 5; b++) {
+            Outfit o = g_mo[0]; o.hasHat = false; o.body = b; o.hasCoat = false; o.hasBandana = false;
+            HumanPose hp; hp.pos = ModelPt((b - 2) * 0.36f, b == 2 ? 0.0f : 0.25f); hp.yaw = yc; g_chars.DrawHuman(r, hp, o, 0, nullptr, 2);
+        }
+        break;
+    case 30: case 31: {
+        Outfit o = g_mo[0]; o.hasHat = false; o.body = g_modelScene == 30 ? 2 : 3; o.hasBandana = false;
+        HumanPose hp; hp.pos = ModelPt(0, 0); hp.yaw = yc; g_chars.DrawHuman(r, hp, o, 0, nullptr, 2);
+        break;
+    }
     case 9: case 10: case 26: {
         Outfit o = g_mo[0]; o.hasHat = false; o.beard = g_modelScene == 10;
         HumanPose hp; hp.pos = ModelPt(0, 0); hp.yaw = yc; g_chars.DrawHuman(r, hp, o, 0, nullptr, 2);
@@ -842,7 +865,7 @@ int main() {
     // ?models runs the model viewer (&from=N starts at scene N)
     s_models = EM_ASM_INT({ return location.search.indexOf('models') >= 0 ? 1 : 0; }) != 0;
     if (s_models) g_modelFirst = EM_ASM_INT({ const m = location.search.match(/from=([0-9]+)/); return m ? parseInt(m[1]) : 0; });
-    if (s_models) g_modelCount = EM_ASM_INT({ const m = location.search.match(/to=([0-9]+)/); return m ? parseInt(m[1]) + 1 : 27; });
+    if (s_models) g_modelCount = EM_ASM_INT({ const m = location.search.match(/to=([0-9]+)/); return m ? parseInt(m[1]) + 1 : 32; });
     g_game.noAutosave = s_tour || s_models;
     if (s_tour) EM_ASM({ fetch('tourstart', { method: 'POST' }).catch(() => {}); });
 #else

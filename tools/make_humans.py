@@ -11,10 +11,13 @@
 #   vertices:  f32 pos[3], nrm[3], uv[2], tan[4]; u8 joints[4]; u8 weights[4]   (56 bytes)
 #   indices:   u32
 # Game space is left-handed, +Y up, characters face +Z: (x, y, z)_game = (-x, z, -y)_blender.
-import sys, os, struct, math
+import sys, os, struct, math, time
 import numpy as np
 import bpy
 from mathutils import Vector, Matrix, Quaternion
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import garments
+import skinage
 
 from bl_ext.user_default.mpfb.services.humanservice import HumanService
 from bl_ext.user_default.mpfb.services.objectservice import ObjectService
@@ -334,6 +337,78 @@ def garment_maps(Pg, UV, tris, vsrc, polys_edges, armW, waist, hip, res=1024):
     return {"edge": M[..., 3], "seam": M[..., 4], "pos": P, "btn": btn, "cov": cov, "n": len(centres)}
 
 
+def garment_fields(Pg, UV, tris, vsrc, polys_edges, res=1024):
+    """Per-texel position, distance to open edges (hems, cuffs, collar) and to sewn seams, for any garment."""
+    from mathutils.kdtree import KDTree
+    from collections import Counter
+    cnt = Counter(polys_edges)
+    bverts = {v for e, c in cnt.items() if c == 1 for v in e}
+    isb0 = np.array([vs in bverts for vs in vsrc])
+    bi = np.nonzero(isb0)[0]
+    twin = np.zeros(len(Pg), dtype=bool)
+    if len(bi):
+        kd0 = KDTree(len(bi))
+        for i, j in enumerate(bi):
+            kd0.insert(Pg[j], i)
+        kd0.balance()
+        for j in bi:
+            for (co_, ii, dd) in kd0.find_n(Pg[j], 3):
+                if bi[ii] != j and vsrc[bi[ii]] != vsrc[j] and dd < 4e-4:
+                    twin[j] = True
+    isb = isb0 & ~twin
+    def nearest(mask):
+        idx = np.nonzero(mask)[0]
+        if len(idx) == 0:
+            return np.full(len(Pg), 1.0, dtype=np.float32)
+        kd = KDTree(len(idx))
+        for i, j in enumerate(idx):
+            kd.insert(Pg[j], i)
+        kd.balance()
+        return np.array([kd.find(p)[2] for p in Pg], dtype=np.float32)
+    A = np.column_stack([Pg, nearest(isb), nearest(twin)]).astype(np.float32)
+    M, cov = raster_attrs(UV, tris, A, res)
+    return M[..., :3], M[..., 3], M[..., 4], cov
+
+
+def garment_type(o, kind, slot):
+    n = o.name.lower()
+    if slot == 7:
+        return "coat"
+    if kind == K_LEATHER or "boot" in n or "shoe" in n:
+        return "boots"
+    if "jean" in n:
+        return "jeans"
+    if "trouser" in n or "pant" in n:
+        return "trousers"
+    if "shirt" in n:
+        return "shirt"
+    return None
+
+
+def detail_albedo(px, lum, res):
+    px = resample_pow2(px, res) if px.shape[0] != res else px
+    if px.shape[:2] != lum.shape:
+        return px
+    out = px.copy()
+    out[..., :3] = to_srgb(np.clip(to_lin(px[..., :3]) * lum[..., None], 0, 1))
+    return out
+
+
+def detail_normal(px, tilt, res):
+    """Add a height field's tilt to an encoded normal map (or to flat, if px is None)."""
+    if px is None:
+        px = np.zeros((res, res, 4), dtype=np.float32); px[..., 0] = px[..., 1] = 0.5; px[..., 2] = 1; px[..., 3] = 1
+    px = resample_pow2(px, res) if px.shape[0] != res else px
+    if px.shape[:2] != tilt[0].shape:
+        return px
+    n = px[..., :3] * 2 - 1
+    n[..., 0] += tilt[0]; n[..., 1] += tilt[1]
+    n /= np.maximum(np.linalg.norm(n, axis=2, keepdims=True), 1e-6)
+    out = px.copy()
+    out[..., :3] = n * 0.5 + 0.5
+    return out
+
+
 def tailor_albedo(px, G):
     res = G["edge"].shape[0]
     if px.shape[0] != res:
@@ -494,6 +569,89 @@ def facial_hair_mask(P, Wh, uv, tris, albedo, res):
     return np.clip(out * (1 - lips), 0, 1)
 
 
+def resize_to(a, h, w):
+    """Bilinear resize of a 2-D map."""
+    sh, sw = a.shape
+    if (sh, sw) == (h, w):
+        return a
+    ys = (np.arange(h) + 0.5) * sh / h - 0.5
+    xs = (np.arange(w) + 0.5) * sw / w - 0.5
+    y0 = np.clip(np.floor(ys).astype(int), 0, sh - 1); y1 = np.clip(y0 + 1, 0, sh - 1); fy = np.clip(ys - y0, 0, 1)[:, None]
+    x0 = np.clip(np.floor(xs).astype(int), 0, sw - 1); x1 = np.clip(x0 + 1, 0, sw - 1); fx = np.clip(xs - x0, 0, 1)[None, :]
+    top = a[y0][:, x0] * (1 - fx) + a[y0][:, x1] * fx
+    bot = a[y1][:, x0] * (1 - fx) + a[y1][:, x1] * fx
+    return top * (1 - fy) + bot * fy
+
+
+def bake_ao(targets, hide_for, res_of, samples=32, dist=0.12):
+    """Cycles ambient-occlusion bake of each target object onto its own uv layout, with the whole dressed character as
+    occluders (minus hide_for[target]: optional garments, alpha-cut cards). Returns {object name: (res, res) float map}."""
+    sc = bpy.context.scene
+    sc.render.engine = "CYCLES"
+    sc.cycles.device = "CPU"
+    sc.cycles.samples = samples
+    sc.render.bake.margin = 6
+    sc.render.bake.use_clear = True
+    if sc.world is None:
+        sc.world = bpy.data.worlds.new("bakeworld")
+    sc.world.light_settings.distance = dist
+    out = {}
+    for o in targets:
+        res = res_of(o)
+        img = bpy.data.images.new("ao_" + o.name, res, res, float_buffer=True, is_data=True)
+        nodes_added = []
+        for slot in o.material_slots:
+            mat = slot.material
+            if not mat or not mat.use_nodes:
+                continue
+            n = mat.node_tree.nodes.new("ShaderNodeTexImage")
+            n.image = img
+            mat.node_tree.nodes.active = n
+            nodes_added.append((mat, n))
+        if not nodes_added:
+            continue
+        hidden = hide_for(o)
+        for h in hidden:
+            h.hide_render = True
+        bpy.ops.object.select_all(action="DESELECT")
+        o.select_set(True)
+        bpy.context.view_layer.objects.active = o
+        t0 = time.time()
+        try:
+            bpy.ops.object.bake(type="AO")
+            px = np.empty(res * res * 4, dtype=np.float32)
+            img.pixels.foreach_get(px)
+            out[o.name] = px.reshape(res, res, 4)[::-1, :, 0].copy()
+            print(f"  ao bake {o.name}: {res}px {time.time() - t0:.0f}s, mean {out[o.name].mean():.2f}")
+        except Exception as e:
+            print("  ! ao bake failed", o.name, e)
+        for h in hidden:
+            h.hide_render = False
+        for mat, n in nodes_added:
+            mat.node_tree.nodes.remove(n)
+        bpy.data.images.remove(img)
+    return out
+
+
+def apply_ao(px, ao, strength, warm=False):
+    """Darken an sRGB albedo by baked occlusion, in linear light; skin keeps its red in shadow (light scatters through it)."""
+    a = np.clip(ao, 0, 1)
+    # near-black texels are rays starting inside intersecting geometry (a sleeve through the coat, trousers inside
+    # boots), not real occlusion: lift them to a mild shade, then soften the bake's hard edges
+    a = a + (0.8 - a) * (lambda t: t * t * (3 - 2 * t))(np.clip((0.32 - a) / 0.2, 0, 1))
+    a = blur(a.astype(np.float32), 2)
+    a = resize_to(a, px.shape[0], px.shape[1])
+    lin = to_lin(px[..., :3])
+    k = 1 - strength * (1 - a)
+    if warm:
+        f = np.stack([k ** 0.65, k ** 0.95, k ** 1.1], axis=-1)
+    else:
+        f = k[..., None]
+    out = px.copy()
+    out[..., :3] = to_srgb(lin * f)
+    return out
+
+
 def classify(obj):
     t = (ObjectService.get_object_type(obj) or "").lower()
     name = obj.name.lower()
@@ -545,6 +703,21 @@ def export(name, v):
                     pass
     hang_arms(rig)
     dg = bpy.context.evaluated_depsgraph_get()
+
+    # baked occlusion: collar on neck, belt line, armpits, inside folds, between fingers, eye sockets and nostrils
+    def kslot(o):
+        k = classify(o)
+        return k, slot_of(o, k, v)
+    ao_targets = [o for o in meshes if classify(o) in (K_SKIN, K_CLOTH, K_LEATHER)]
+    coat_objs = [o for o in meshes if kslot(o)[1] == 7]
+    cards = [o for o in meshes if kslot(o) == (K_HAIR, 5)]           # brows and lashes: alpha cards, not solid
+    tops = [o for o in meshes if kslot(o) == (K_CLOTH, 1)]
+    def hide_for(o):
+        # the coat is optional in game: nothing else is shaded by it; the shirt beneath it is hidden while it bakes
+        # boots are hidden for the cloth, whose legs they poke up through from inside
+        boots = [b for b in meshes if classify(b) == K_LEATHER] if classify(o) == K_CLOTH else []
+        return cards + (tops if kslot(o)[1] == 7 else coat_objs) + boots
+    AO = bake_ao(ao_targets, hide_for, lambda o: 2048 if classify(o) == K_SKIN else 1024)
 
     bones = list(rig.data.bones)
     bidx = {b.name: i for i, b in enumerate(bones)}
@@ -619,6 +792,58 @@ def export(name, v):
         h, w = hair_alpha.shape
         x = int(np.clip(u % 1.0 * w, 0, w - 1)); y = int(np.clip((1 - v % 1.0) * h, 0, h - 1))
         return fade * float(hair_alpha[y, x])
+
+    # always-worn clothing (everything but the optional coat), blender world space: the body under it is never seen,
+    # and where it pokes through in motion it shows as black patches (its occlusion bake is near black), so it goes
+    # (likewise tall boots under the trouser legs, whose shafts poke out through the back of the calf)
+    def bvh_of(objs):
+        cv, ct = [], []
+        for o in objs:
+            eo_ = o.evaluated_get(dg); me_ = eo_.to_mesh()
+            me_.calc_loop_triangles()
+            base = len(cv)
+            mw_ = o.matrix_world
+            cv += [mw_ @ vv.co for vv in me_.vertices]
+            ct += [tuple(base + i for i in t.vertices) for t in me_.loop_triangles]
+            eo_.to_mesh_clear()
+        return BVHTree.FromPolygons(cv, ct) if ct else None
+    worn = [o for o in meshes if classify(o) in (K_CLOTH, K_LEATHER) and slot_of(o, classify(o), v) != 7]
+    cloth_bvh = bvh_of(worn)
+    legs_bvh = bvh_of([o for o in worn if classify(o) == K_CLOTH and slot_of(o, K_CLOTH, v) == 2])
+
+    def covered(me, co, rot, bvh, vi, inv, tl, ray=0.04, near=0.01, erode=3):
+        """Per loop triangle: lies wholly under the surface in bvh (with a margin of `erode` edge rings kept)."""
+        nvm = len(me.vertices)
+        vnm = np.empty(nvm * 3, dtype=np.float32); me.vertices.foreach_get("normal", vnm)
+        vnm = vnm.reshape(-1, 3) @ rot.T
+        vnm /= np.maximum(np.linalg.norm(vnm, axis=1, keepdims=True), 1e-8)
+        hid = np.zeros(nvm, dtype=bool)
+        for i in range(nvm):
+            p_, n_ = Vector(co[i]), Vector(vnm[i])
+            if bvh.ray_cast(p_ + n_ * 0.001, n_, ray)[0] is not None or bvh.find_nearest(p_, near)[0] is not None:
+                hid[i] = True
+        ed = np.empty(len(me.edges) * 2, dtype=np.int32); me.edges.foreach_get("vertices", ed); ed = ed.reshape(-1, 2)
+        for _ in range(erode):
+            bad = ~hid
+            spread = np.zeros(nvm, dtype=bool)
+            np.logical_or.at(spread, ed[:, 0], bad[ed[:, 1]]); np.logical_or.at(spread, ed[:, 1], bad[ed[:, 0]])
+            hid &= ~spread
+        return hid[vi[inv[tl].reshape(-1, 3)]].all(1)
+
+    # the eyeballs' centres (game space), the frame the face's age lines are placed in
+    eye_c = None
+    for o in meshes:
+        if classify(o) == K_EYE:
+            eo = o.evaluated_get(dg); me = eo.to_mesh()
+            co = np.empty(len(me.vertices) * 3, dtype=np.float32); me.vertices.foreach_get("co", co)
+            eo.to_mesh_clear()
+            mw = np.array(o.matrix_world, dtype=np.float32)
+            co = co.reshape(-1, 3) @ mw[:3, :3].T + mw[:3, 3]
+            Ge = np.column_stack([-co[:, 0], co[:, 2], -co[:, 1]])
+            m = Ge[:, 0] < np.median(Ge[:, 0])
+            eye_c = (Ge[m].mean(0), Ge[~m].mean(0))
+            print(f"  eyes at {eye_c[0].round(3)} {eye_c[1].round(3)}")
+            break
 
     materials, submeshes = [], []
     V_pos, V_nrm, V_uv, V_tan, V_j, V_w, I = [], [], [], [], [], [], []
@@ -701,6 +926,12 @@ def export(name, v):
                 alb = image_pixels(diff)
                 npx = image_pixels(nrm) if nrm is not None else skin_normal_from_albedo(alb)
                 npx = resample_pow2(npx, 1024).copy()
+                # keep the fine pores, drop the coarse 3-6 mm lumps: in low sun they read as pitted, pocked skin
+                nxy = npx[..., :2] * 2 - 1
+                for c_ in range(2):
+                    nxy[..., c_] = (nxy[..., c_] - 0.75 * blur(nxy[..., c_].astype(np.float32), 5)) * 0.85
+                nz_ = np.sqrt(np.clip(1 - (nxy ** 2).sum(-1), 0.05, 1))
+                npx[..., :2] = nxy * 0.5 + 0.5; npx[..., 2] = nz_ * 0.5 + 0.5
                 hb = bidx.get("head", -1)
                 Wh = np.where(J[vi] == hb, W[vi], 0).sum(1)
                 Pg = np.column_stack([-P[:, 0], P[:, 2], -P[:, 1]])
@@ -748,12 +979,46 @@ def export(name, v):
                         dark = rgb.mean(axis=2, keepdims=True) * np.array([0.55, 0.47, 0.40]) + 0.012
                         px = px.copy(); px[..., :3] = rgb * (1 - h * 0.8) + dark * h * 0.8
                         return px
+                if eye_c is not None:
+                    # age lines and sun damage, in the eye frame: colour now, relief into the pore normal map
+                    E = (eye_c[0] + eye_c[1]) * 0.5
+                    xa = eye_c[1] - eye_c[0]; xa[1] = 0; eh = float(np.linalg.norm(xa)) * 0.5; xa /= max(eh * 2, 1e-6)
+                    za = np.cross(xa, np.array([0.0, 1.0, 0.0])); za *= np.sign(za[2]) if za[2] != 0 else 1
+                    Ng = np.column_stack([-Nn[:, 0], Nn[:, 2], -Nn[:, 1]])
+                    Wn = np.where(J[vi] == bidx.get("neck_01", -1), W[vi], 0).sum(1)
+                    A8 = np.column_stack([(Pg - E) @ xa, Pg[:, 1] - E[1], (Pg - E) @ za, Ng, Wh, Wn]).astype(np.float32)
+                    F8, _ = raster_attrs(UV, inv[tl].reshape(-1, 3), A8, 2048)
+                    age = {"elder": 1.0, "townsman": 0.65, "drifter": 0.6, "rancher": 0.45, "outlaw": 0.35}.get(name, 0.5)
+                    med = float(np.median(alb[..., :3].mean(axis=2)))
+                    sun = float(np.clip((med - 0.12) / 0.35, 0.3, 1.0))
+                    fmul, fh = skinage.face_detail(F8, age, sun, eh)
+                    tilt = garments.height_to_normal_tilt(resize_to(fh, 1024, 1024), (uvq / 40.0) / 1024)
+                    keep = npx[..., 3].copy(); npx = detail_normal(npx, tilt, 1024); npx[..., 3] = keep
+                    print(f"  face: age {age} sun {sun:.2f}, crease depth to {-fh.min() * 1000:.2f} mm")
+                    ps1 = post_skin
+                    def post_face(px, fm=fmul, f=ps1):
+                        px = f(px)
+                        if px.shape[0] != fm.shape[0]:
+                            return px
+                        px = px.copy(); px[..., :3] = np.clip(px[..., :3] * fm, 0, 1)
+                        return px
+                    post_skin = post_face
+                if o.name in AO:
+                    ps0 = post_skin
+                    def post_skin_ao(px, ao=AO[o.name], f=ps0):
+                        return apply_ao(f(px), ao, 0.85, warm=True)
+                    post_skin = post_skin_ao
                 ta = add_tex(diff, 0, size, False, post_skin)
                 textures.append((1, normal_chain(npx, 1024)))
                 tb = len(textures) - 1
                 flags = slot_of(o, kind, v) << 8
                 materials.append((kind, ta, tb, 0.48, flags))
-                sel = tri[tm == mi].reshape(-1)
+                keep_t = tm == mi
+                if cloth_bvh is not None:
+                    gone = covered(me, co, rot, cloth_bvh, vi, inv, tl)
+                    print(f"  body under clothes: {np.sum(gone & keep_t)} of {np.sum(keep_t)} triangles dropped")
+                    keep_t = keep_t & ~gone
+                sel = tri[keep_t].reshape(-1)
                 submeshes.append((len(materials) - 1, len(I) and sum(len(x) for x in I), len(sel)))
                 I.append(sel.astype(np.uint32))
                 continue
@@ -771,8 +1036,37 @@ def export(name, v):
                 def coat_albedo(px, G=G_): return tailor_albedo(broadcloth_albedo(px), G)
                 def coat_normal(px, G=G_): return tailor_normal(broadcloth_normal(px), G)
                 post_a, post_n = coat_albedo, coat_normal
+            gtype = garment_type(o, kind, slot_of(o, kind, v)) if kind in (K_CLOTH, K_LEATHER) else None
+            gen_normal = None
+            if gtype:
+                GR = 1024
+                Pg_ = np.column_stack([-P[:, 0], P[:, 2], -P[:, 1]])
+                pe_ = [ek for poly in me.polygons for ek in poly.edge_keys]
+                Pm, Em, Sm, Cm = garment_fields(Pg_, UV, inv[tl].reshape(-1, 3), vi, pe_, GR)
+                joints = {bn: np.array(hd, dtype=np.float32) for bn, _, hd in bone_rec}
+                lum_, hgt_ = garments.detail(gtype, Pm, Em, Sm, Cm, joints, seed=len(materials) + 3)
+                tilt_ = garments.height_to_normal_tilt(hgt_, (uvq / 40.0) / GR)
+                print(f"  {gtype}: detail lum {lum_[Cm].min():.2f}..{lum_[Cm].max():.2f}, relief {hgt_[Cm].min() * 1000:.1f}..{hgt_[Cm].max() * 1000:.1f} mm")
+                pa1 = post_a
+                def post_detail(px, f=pa1, lm=lum_):
+                    return detail_albedo(f(px) if f else px, lm, lm.shape[0])
+                post_a = post_detail
+                pn1 = post_n
+                def post_dnorm(px, f=pn1, tl_=tilt_):
+                    return detail_normal(f(px) if f else px, tl_, tl_[0].shape[0])
+                post_n = post_dnorm
+                if nrm is None:
+                    gen_normal = detail_normal(None, tilt_, GR)
+            if o.name in AO:
+                pa0 = post_a
+                def post_ao(px, ao=AO[o.name], f=pa0, st=0.8 if kind == K_LEATHER else 0.9):
+                    return apply_ao(f(px) if f else px, ao, st)
+                post_a = post_ao
             ta = add_tex(diff, 0, size, alpha, post_a)
             tb = add_tex(nrm, 1, min(size, 1024), False, post_n)
+            if gen_normal is not None:
+                textures.append((1, normal_chain(gen_normal, 1024)))
+                tb = len(textures) - 1
             rough = {K_SKIN: 0.48, K_EYE: 0.08, K_HAIR: 0.5, K_CLOTH: 0.86, K_LEATHER: 0.55, K_TEETH: 0.3}[kind]
             flags = ((1 | 2) if alpha else 0) | (slot_of(o, kind, v) << 8) | (uvq << 24)
             if coat:
@@ -795,7 +1089,12 @@ def export(name, v):
                 print(f"  coat: long {len(tsel)} tris, jacket {int(keep.sum())} tris (hem at {hip:.2f} m), waistcoat {int(vest.sum())} tris")
                 continue
             materials.append((kind, ta, tb, rough, flags))
-            sel = tri[tm == mi].reshape(-1)
+            keep_t = tm == mi
+            if kind == K_LEATHER and legs_bvh is not None:
+                gone = covered(me, co, rot, legs_bvh, vi, inv, tl, ray=0.03, near=0.02, erode=2)
+                print(f"  boots under the trouser legs: {np.sum(gone & keep_t)} of {np.sum(keep_t)} triangles dropped")
+                keep_t = keep_t & ~gone
+            sel = tri[keep_t].reshape(-1)
             submeshes.append((len(materials) - 1, len(I) and sum(len(x) for x in I), len(sel)))
             I.append(sel.astype(np.uint32))
             if kind == K_HAIR and slot_of(o, kind, v) == 4:

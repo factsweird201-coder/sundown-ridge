@@ -238,18 +238,66 @@ void Characters::BuildHuman(Renderer& r) {
         mb.Loft(I4, R, 18);
         mb.BoxMinMax(I4, Vec3(-0.026f, 0.124f, 0.104f), Vec3(0.026f, 0.16f, 0.114f), Vec3(1.0f));
         H.belt = Add(r, mb, "h_belt");
-        // slung gun belt (hips frame) with cartridge loops
+        // slung gun belt (hips frame): a wide cartridge belt, sewn double with a rolled top and bottom edge, a stitched
+        // loop for every round from one front hip round the back to the other, and a big oval buckle plate at the front
         Mat4 tilt = RZ(-0.1f) * T(Vec3(0, 0.05f, 0));
-        Rings G2 = {Rg(0, -0.018f, 0, 0.172f, 0.11f, 0.12f, 2.3f, Vec3(0.5f)), Rg(0, -0.015f, 0, 0.177f, 0.114f, 0.125f, 2.3f, Vec3(0.5f)),
-                    Rg(0, 0.018f, 0, 0.177f, 0.114f, 0.125f, 2.3f, Vec3(0.5f)), Rg(0, 0.021f, 0, 0.172f, 0.11f, 0.12f, 2.3f, Vec3(0.5f))};
-        mb.Loft(tilt, G2, 18);
-        for (int k = 0; k < 26; k++) {                 // brass cartridges round the back, each in its leather loop
-            float a = PI * 1.02f + k * 0.054f;
-            Vec3 c(cosf(a) * 0.179f, 0.001f, sinf(a) * 0.127f);
-            mb.Box(RY(-a) * T(c) * tilt, Vec3(0.0042f, 0.0135f, 0.0042f), Vec3(1.0f));
-            mb.Box(RY(-a) * T(c + Vec3(0, -0.004f, 0)) * tilt, Vec3(0.0062f, 0.0062f, 0.0048f), Vec3(0.42f));
+        const float RX_ = 0.177f, RZF = 0.114f, RZB = 0.125f;
+        auto band = [&](float y0, float y1, float out, float shade) {
+            Rings G = {Rg(0, y0, 0, RX_ - 0.004f + out, RZF - 0.004f + out, RZB - 0.004f + out, 2.3f, Vec3(shade)),
+                       Rg(0, y0 + 0.002f, 0, RX_ + out, RZF + out, RZB + out, 2.3f, Vec3(shade)),
+                       Rg(0, y1 - 0.002f, 0, RX_ + out, RZF + out, RZB + out, 2.3f, Vec3(shade)),
+                       Rg(0, y1, 0, RX_ - 0.004f + out, RZF - 0.004f + out, RZB - 0.004f + out, 2.3f, Vec3(shade))};
+            mb.Loft(tilt, G, 40);
+        };
+        band(-0.029f, 0.03f, 0.0f, 0.5f);                                  // the belt itself, ~6 cm
+        band(-0.031f, -0.025f, 0.0025f, 0.36f);                            // rolled, darker stitched edges
+        band(0.026f, 0.032f, 0.0025f, 0.36f);
+        auto onBelt = [&](float a, float out, Vec3& c, float& yaw) {        // a point on the belt oval and its outward heading
+            float rz = sinf(a) > 0 ? RZF : RZB;
+            c = Vec3(cosf(a) * (RX_ + out), 0, sinf(a) * (rz + out));
+            yaw = atan2f(sinf(a) / rz, cosf(a) / RX_);
+        };
+        std::vector<float> loopsA;
+        for (float a = PI * 0.5f + 0.42f; a < PI * 2.5f - 0.42f; a += 0.0175f / 0.155f) loopsA.push_back(a);   // ~1.75 cm pitch
+        for (float a : loopsA) {
+            Vec3 c; float yaw; onBelt(a, 0.0098f, c, yaw);
+            mb.Box(RY(-yaw) * T(c + Vec3(0, -0.007f, 0)) * tilt, Vec3(0.0017f, 0.019f, 0.0072f), Vec3(0.44f));   // the loop, over the round
         }
         H.gunbelt = Add(r, mb, "h_gunbelt");
+        int ki = 0;
+        for (float a : loopsA) {                                            // tarnished brass rounds in the loops, only the tops showing
+            Vec3 c; float yaw; onBelt(a, 0.0045f, c, yaw);
+            Mat4 m = T(c + Vec3(0, -0.017f, 0)) * tilt;
+            float h = fmodf(ki++ * 0.618034f, 1.0f);
+            mb.Cylinder(m, 0.0045f, 0.0045f, 0.034f, 7, Vec3(0.6f, 0.46f, 0.24f) * (0.82f + 0.3f * h), true);
+            mb.Cylinder(T(Vec3(0, 0.034f, 0)) * m, 0.0043f, 0.0016f, 0.0085f, 7, Vec3(0.3f, 0.3f, 0.31f), true);
+        }
+        {   // the buckle: an oval brass plate with a raised rim and a worn boss in the middle
+            Vec3 c; float yaw; onBelt(PI * 0.5f, 0.004f, c, yaw);
+            Mat4 m = RX(PI * 0.5f) * T(c) * tilt;
+            Vec3 brass(0.64f, 0.49f, 0.25f);
+            mb.Cylinder(S(Vec3(1.0f, 1, 0.72f)) * m, 0.04f, 0.038f, 0.006f, 24, brass, true);
+            mb.Cylinder(S(Vec3(1.0f, 1, 0.72f)) * T(Vec3(0, 0.0045f, 0)) * m, 0.034f, 0.031f, 0.0035f, 24, brass * 0.9f, true);
+            mb.Ellipsoid(S(Vec3(1.0f, 1, 0.72f)) * T(Vec3(0, 0.006f, 0)) * m, Vec3(0.017f, 0.004f, 0.017f), 14, 6, brass * 1.08f);
+            for (int sd = -1; sd <= 1; sd += 2) {
+                Vec3 rc; float ry; onBelt(PI * 0.5f + sd * 0.33f, 0.0015f, rc, ry);
+                mb.Sphere(T(rc + Vec3(0, 0.014f, 0)) * tilt, 0.0032f, 8, 4, brass);
+                mb.Sphere(T(rc + Vec3(0, -0.014f, 0)) * tilt, 0.0032f, 8, 4, brass);
+            }
+        }
+        H.gunbeltBrass = Add(r, mb, "h_gunbelt_brass");
+        {   // a possibles pouch for the off hip: stitched box with a domed flap and a brass stud; hips frame, origin at the belt
+            Vec3 lc(0.62f);
+            Rings P = {Rg(0, -0.115f, 0, 0.016f, 0.034f, 0.034f, 3.2f, lc), Rg(0, -0.108f, 0, 0.021f, 0.04f, 0.04f, 3.2f, lc),
+                       Rg(0, -0.03f, 0, 0.023f, 0.042f, 0.042f, 3.2f, lc), Rg(0, 0.0f, 0, 0.021f, 0.04f, 0.04f, 3.2f, lc)};
+            CapStart(P, 0.004f, 2); CapEnd(P, 0.003f, 2);
+            mb.Loft(I4, P, 16);
+            Rings F = {Rg(0.004f, -0.062f, 0, 0.004f, 0.043f, 0.043f, 3.0f, lc * 0.85f), Rg(0.003f, -0.058f, 0, 0.022f, 0.045f, 0.045f, 3.0f, lc * 0.85f),
+                       Rg(0, 0.0f, 0, 0.025f, 0.044f, 0.044f, 3.0f, lc * 0.85f), Rg(0, 0.006f, 0, 0.022f, 0.04f, 0.04f, 3.0f, lc * 0.85f)};
+            mb.Loft(I4, F, 16);
+            mb.BoxMinMax(I4, Vec3(-0.025f, 0.0f, -0.016f), Vec3(-0.018f, 0.05f, 0.016f), lc);   // the belt loop at the back
+            H.pouch = Add(r, mb, "h_pouch");
+        }
     }
     {   // upper arm and forearm (sleeves)
         Rings R = {Rg(0, 0.0f, 0, 0.06f, 0.062f, 0.06f), Rg(0, -0.06f, 0, 0.058f, 0.058f, 0.056f), Rg(0, -0.16f, 0, 0.05f, 0.052f, 0.05f),
@@ -534,6 +582,14 @@ void Characters::BuildGear(Renderer& r) {
         mb.Loft(I4, R, 12, Vec3(0, 1, 0));
         // stitched flap toward the belt
         mb.BoxMinMax(I4, Vec3(-0.005f, -0.045f, -0.07f), Vec3(0.005f, -0.01f, -0.02f), leather * 0.8f);
+        // a loop holster: the pocket hangs through two leather bands on a flat skirt that rides behind it, against the leg
+        mb.BoxMinMax(I4, Vec3(-0.031f, -0.05f, -0.085f), Vec3(-0.025f, 0.046f, 0.17f), leather * 0.92f);
+        mb.BoxMinMax(I4, Vec3(-0.0325f, -0.052f, -0.087f), Vec3(-0.0235f, 0.048f, -0.081f), leather * 0.7f);   // its rolled top edge
+        for (float z0 : {0.0f, 0.085f}) {
+            float ru = 0.028f, rr = 0.036f - z0 * 0.09f;
+            Rings L = {Rg(-0.003f, -0.002f, z0, ru, rr, rr, 2.6f, leather * 0.8f), Rg(-0.003f, -0.002f, z0 + 0.022f, ru, rr - 0.001f, rr - 0.001f, 2.6f, leather * 0.8f)};
+            mb.Loft(I4, L, 14, Vec3(0, 1, 0));
+        }
         H.holster = Add(r, mb, "h_holster");
     }
     {   // rein / strap: unit tube along +z
@@ -1298,6 +1354,7 @@ void Characters::DrawHuman(Renderer& r, const HumanPose& p, const Outfit& o, flo
     }
     draw(H.pelvis, B * hips, o.pants, pantsMat);
     draw(H.gunbelt, B * hips, Vec3(0.42f, 0.33f, 0.18f), MAT_LEATHER);
+    draw(H.gunbeltBrass, B * hips, Vec3(1), MAT_METAL);
     // --- torso
     const float rel = Sm(0.0f, 0.12f, p.reload) * (1 - Sm(0.85f, 1.0f, p.reload));
     const float talkN = sinf(tGlobal * 2.3f + sd) * 0.6f + sinf(tGlobal * 3.7f + sd * 1.3f) * 0.4f;
@@ -1566,7 +1623,10 @@ void Characters::DrawHuman(Renderer& r, const HumanPose& p, const Outfit& o, flo
     const Vec3 leatherCol(0.24f, 0.15f, 0.075f);   // oiled dark-brown gun leather
     {
         float sx = (M.hipHalfW + 0.014f) / 0.177f, sz = (M.hipHalfD + 0.014f) / 0.125f;
-        drawP(H.gunbelt, S(Vec3(sx, 1, sz)) * T(M.hipCenter - Vec3(0, 0.05f, 0)) * pal[R.pelvis], leatherCol, MAT_LEATHER);
+        Mat4 beltM = S(Vec3(sx, 1, sz)) * T(M.hipCenter - Vec3(0, 0.05f, 0)) * pal[R.pelvis];
+        drawP(H.gunbelt, beltM, leatherCol, MAT_LEATHER);
+        drawP(H.gunbeltBrass, beltM, Vec3(1), MAT_METAL);
+        drawP(H.pouch, RY(-0.25f) * T(Vec3(-(M.hipHalfW + 0.024f), M.hipCenter.y - 0.035f, M.hipCenter.z + 0.03f)) * pal[R.pelvis], leatherCol * 1.35f, MAT_LEATHER);
         Mat4 holsterS = RX(1.3f) * RZ(0.08f) * T(Vec3(M.hipHalfW + 0.016f, M.hipCenter.y - 0.012f, M.hipCenter.z + 0.035f)) * pal[R.pelvis];
         drawP(H.holster, holsterS, Vec3(0.66f, 0.62f, 0.6f), MAT_LEATHER);   // darker, matching the oiled gun belt
         if (!gunInHand) drawP(revolver, holsterS, Vec3(1), MAT_METAL);

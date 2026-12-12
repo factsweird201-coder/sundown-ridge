@@ -85,6 +85,21 @@ void SkinShadowPS(SkinSOut i)
 
 float SkinNoise(float3 p) { return tNoise.Sample(sWrap, p.xy * 0.37 + p.z * 0.61).r * 0.5 + tNoise.Sample(sWrap, p.zy * 0.41 - p.x * 0.53).g * 0.5; }
 
+// trail mud: patchy, heaviest on the shins, the fronts of the knees and the boots; a dark wet core drying paler at the
+// edges, flecks thrown higher up. Returns the amount (0..1) and its colour; lp: metres from the feet, +z forward.
+float Mud(float3 lp, out float3 col)
+{
+    float big = SkinNoise(lp * 7.0 + 1.7), mid = SkinNoise(lp * 26.0 + 5.1), fine = SkinNoise(lp * 95.0 + 2.9);
+    float low = saturate((0.72 - lp.y) / 0.62);                                  // rises from the ground
+    float knee = exp(-pow((lp.y - 0.5) / 0.07, 2)) * saturate(lp.z * 25.0 + 0.3); // kneeling in it
+    float n = big * 0.5 + mid * 0.35 + fine * 0.15;
+    float m = smoothstep(0.5, 0.9, n + low * 0.36 + knee * 0.28 - 0.12) * (0.3 + 0.7 * low * low);
+    float fleck = step(0.88, fine) * step(0.6, mid) * saturate((0.8 - lp.y) / 0.5) * 0.5;    // splashes thrown up
+    float wet = smoothstep(0.62, 0.9, n + low * 0.25);                             // the thick, still-damp middle
+    col = lerp(float3(0.2, 0.165, 0.12), float3(0.075, 0.062, 0.045), wet) * (0.85 + 0.3 * fine);
+    return saturate(max(m, fleck));
+}
+
 // ---- woven fabric, drawn at true thread size in the garment's own uv space (uvm: metres); every detail fades out
 // before it shrinks below a pixel (px: metres per pixel). Codes: 10 cotton shirt, 11 plaid flannel, 12 wool shirt;
 // 20 wool trousers, 21 denim, 22 striped cassimere; 30 waxed-canvas duster, 31 leather jacket, 32 wool coat, 33 waistcoat.
@@ -319,6 +334,9 @@ float4 SkinPS(SkinVOut i, bool front : SV_IsFrontFace) : SV_Target
         dust += 0.25 * saturate(N.y) * mott;                                            // settles on shoulders and folds
         s.albedo = lerp(s.albedo, float3(0.36, 0.31, 0.25) * (0.8 + 0.3 * f), saturate(dust) * 0.42);
         s.albedo = lerp(s.albedo, Luma(s.albedo).xxx, 0.12 + 0.18 * stain);             // sun-faded
+        float3 mudc; float mud = Mud(lp, mudc) * saturate((0.75 - lp.y) / 0.2);
+        s.albedo = lerp(s.albedo, mudc, mud * 0.7);
+        dust = saturate(dust + mud);
         if (i.fab.x > 0.5) { s.rough = lerp(s.rough, 0.95, saturate(dust)); s.sheen *= 1 - saturate(dust); }
         else { s.rough = lerp(0.8, 0.95, saturate(dust)); s.sheen = 0.5 * (1 - saturate(dust)); }
         if (i.fab.x < 30.5 || i.fab.x > 31.5) s.wrap = 0.12;
@@ -327,9 +345,11 @@ float4 SkinPS(SkinVOut i, bool front : SV_IsFrontFace) : SV_Target
     {
         float sc = SkinNoise(lp * 120.0);
         s.rough = lerp(0.42, 0.75, sc);
-        float dust = saturate(1 - lp.y / 0.07) * (0.5 + 0.5 * sc);
-        s.albedo = lerp(s.albedo, float3(0.30, 0.25, 0.19), dust * 0.35);
-        s.rough = lerp(s.rough, 0.9, dust * 0.5);
+        float dust = saturate(1 - lp.y / 0.12) * (0.5 + 0.5 * sc) + 0.35 * saturate(N.y) * sc;   // soles, welts, toe tops
+        s.albedo = lerp(s.albedo, float3(0.32, 0.27, 0.20), saturate(dust) * 0.5);
+        float3 mudc; float mud = Mud(lp + float3(0, 0.08, 0), mudc);
+        s.albedo = lerp(s.albedo, mudc, mud * 0.9);
+        s.rough = lerp(s.rough, 0.95, saturate(dust * 0.5 + mud));
     }
     else if (kind < 5.5) { }                // teeth: plain
     else if (kind < 6.5)                    // horse coat: short glossy hair, dust up the lower legs, hair-flow breakup
