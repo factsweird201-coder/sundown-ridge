@@ -200,16 +200,45 @@ void Game::DrawPlayHud() {
             u.Line(cx - g - s, cy + g + s, cx - g, cy + g, w, col); u.Line(cx + g + s, cy + g + s, cx + g, cy + g, w, col);
         }
     }
-    // NPC speech
-    for (auto& n : npcs) {
-        if (n.sayT <= 0 || n.say.empty() || n.state == NS_DEAD) continue;
-        Vec3 hp = n.pose.pos + Vec3(0, 2.15f, 0);
-        if (Distance(hp, cam.pos) > 30) continue;
-        Vec2 sp;
-        if (!cam.Project(hp, u.w, u.h, sp)) continue;
-        float al = Saturate(n.sayT * 2);
-        if (!n.name.empty()) u.Text(n.name, sp.x, sp.y - u.S(30), u.S(20), Gold(al), ALIGN_CENTER);
-        u.Text(n.say, sp.x, sp.y, u.S(24), Parch(al), ALIGN_CENTER);
+    // NPC speech: kept whole on screen, the same line said by two people at once shown once, and lines that would
+    // overlap stacked rather than drawn over each other (nearest speaker first)
+    {
+        struct Bark { const Npc* n; float d; Vec2 sp; };
+        std::vector<Bark> barks;
+        for (auto& n : npcs) {
+            if (n.sayT <= 0 || n.say.empty() || n.state == NS_DEAD) continue;
+            Vec3 hp = n.pose.pos + Vec3(0, 2.15f, 0);
+            float d = Distance(hp, cam.pos);
+            Vec2 sp;
+            if (d > 30 || !cam.Project(hp, u.w, u.h, sp)) continue;
+            barks.push_back({&n, d, sp});
+        }
+        std::sort(barks.begin(), barks.end(), [](const Bark& a, const Bark& b) { return a.d < b.d; });
+        struct Box { float x0, y0, x1, y1; };
+        std::vector<Box> used;
+        std::vector<const std::string*> said;
+        const float fs = u.S(24), lineH = u.S(58), edge = u.S(16);
+        for (const Bark& b : barks) {
+            const Npc& n = *b.n;
+            bool dup = false;
+            for (auto* t : said) dup |= *t == n.say;
+            if (dup) continue;
+            said.push_back(&n.say);
+            float hw = std::max(u.TextWidth(n.say, fs), n.name.empty() ? 0.0f : u.TextWidth(n.name, u.S(20))) * 0.5f + u.S(6);
+            float x = Clamp(b.sp.x, hw + edge, u.w - hw - edge);
+            float y = Clamp(b.sp.y, u.S(150), u.h - u.S(230));
+            for (int guard = 0; guard < 6; guard++) {
+                bool hit = false;
+                for (const Box& o : used)
+                    if (x - hw < o.x1 && x + hw > o.x0 && y - u.S(32) < o.y1 && y + u.S(26) > o.y0) { hit = true; break; }
+                if (!hit) break;
+                y -= lineH;
+            }
+            used.push_back({x - hw, y - u.S(32), x + hw, y + u.S(26)});
+            float al = Saturate(n.sayT * 2);
+            if (!n.name.empty()) u.Text(n.name, x, y - u.S(30), u.S(20), Gold(al), ALIGN_CENTER);
+            u.Text(n.say, x, y, fs, Parch(al), ALIGN_CENTER);
+        }
     }
     // bounty target marker
     for (auto& n : npcs) {
@@ -260,16 +289,23 @@ void Game::DrawStory() {
         u.Text("OBJECTIVE", rx, y, u.S(20), Gold(0.9f), ALIGN_RIGHT);
         u.Text(objective, rx, y + u.S(24), u.S(26), Parch(0.92f), ALIGN_RIGHT);
     }
+    // a chapter card has the screen to itself: markers and names fade out under it
+    float cardA = 0;
+    if (cardT >= 0) {
+        float dur = chapter == kFinalChapter ? 9.0f : 7.0f;
+        cardA = SmoothStep(0.0f, 0.6f, cardT) * (1 - SmoothStep(dur - 1.0f, dur, cardT));
+    }
     // gold marker over anyone with something to say
     for (auto& n : npcs) {
+        if (cardA > 0.98f) break;
         if (!n.story || n.state == NS_DEAD || !StoryCanTalk(n)) continue;
         Vec3 hp = n.pose.pos + Vec3(0, n.pose.sitting ? 1.6f : 2.25f, 0);
         float dd = Distance(hp, cam.pos);
         Vec2 sp;
         if (dd < 60 && cam.Project(hp, u.w, u.h, sp)) {
             float bob = sinf(realTime * 3) * u.S(3);
-            u.Diamond(sp.x, sp.y + bob, u.S(8), Gold(0.95f));
-            if (dd < 20) u.Text(n.name, sp.x, sp.y - u.S(34), u.S(20), Gold(0.9f), ALIGN_CENTER);
+            u.Diamond(sp.x, sp.y + bob, u.S(8), Gold(0.95f * (1 - cardA)));
+            if (dd < 20) u.Text(n.name, sp.x, sp.y - u.S(34), u.S(20), Gold(0.9f * (1 - cardA)), ALIGN_CENTER);
         }
     }
     // chapter card

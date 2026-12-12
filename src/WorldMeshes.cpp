@@ -282,13 +282,28 @@ void Furniture(MeshBuilder& mb, const Furn& f, float ceil, Rng& rng, float fy = 
         for (int s2 = 0; s2 < 2; s2++) {
             float y = 1.45f + s2 * 0.5f;
             box(-sx, y, sz - 0.3f, sx, y + 0.03f, sz, wood);
-            mb.sway = BM_GLASS;
-            for (float x = -sx + 0.12f; x < sx - 0.1f; x += rng.Range(0.1f, 0.2f)) {
-                Vec3 c = rng.Chance(0.4f) ? Vec3(0.05f, 0.11f, 0.05f) : (rng.Chance(0.5f) ? Vec3(0.13f, 0.06f, 0.025f) : Vec3(0.11f, 0.11f, 0.1f));
-                float bh = rng.Range(0.22f, 0.32f);
-                mb.Cylinder(T(x, y + 0.03f, sz - 0.15f) * M, 0.035f, 0.03f, bh, 6, c, true);
+            // bottles: body, shoulder, neck and cork, most with a paper label; amber, green and whiskey-filled clear glass
+            for (float x = -sx + 0.12f; x < sx - 0.1f; x += rng.Range(0.085f, 0.16f)) {
+                float pick = rng.F();
+                Vec3 c = pick < 0.35f ? Vec3(0.34f, 0.16f, 0.05f) : (pick < 0.6f ? Vec3(0.09f, 0.22f, 0.08f) : (pick < 0.85f ? Vec3(0.5f, 0.3f, 0.1f) : Vec3(0.32f, 0.33f, 0.3f)));
+                float r = rng.Range(0.028f, 0.038f), bh = rng.Range(0.15f, 0.22f), z = sz - rng.Range(0.12f, 0.2f);
+                Mat4 B = T(x, y + 0.03f, z) * M;
+                mb.sway = BM_TRIM;
+                mb.Cylinder(B, r, r, bh, 10, c, true);
+                mb.Cylinder(T(0, bh, 0) * B, r, r * 0.4f, 0.04f, 10, c, false);
+                mb.Cylinder(T(0, bh + 0.04f, 0) * B, r * 0.38f, r * 0.36f, 0.06f, 8, c, true);
+                mb.Cylinder(T(0, bh + 0.1f, 0) * B, r * 0.4f, r * 0.4f, 0.015f, 8, Vec3(0.45f, 0.32f, 0.18f), true);
+                if (rng.Chance(0.75f)) {
+                    mb.sway = BM_SIGN;
+                    Vec3 lc = rng.Chance(0.5f) ? Vec3(0.78f, 0.72f, 0.56f) : (rng.Chance(0.5f) ? Vec3(0.62f, 0.2f, 0.12f) : Vec3(0.85f, 0.82f, 0.72f));
+                    mb.Cylinder(T(0, bh * 0.25f, 0) * B, r * 1.03f, r * 1.03f, bh * 0.45f, 10, lc, false);
+                }
             }
             mb.sway = BM_TRIM;
+        }
+        for (int g = 0; g < 9; g++) {                                            // glasses turned down on the cabinet top
+            float gx = -sx + 0.5f + g * 0.11f + (g > 4 ? 1.6f : 0);
+            mb.Cylinder(T(gx, 1.05f, -sz + 0.12f + 0.06f * (g & 1)) * M, 0.034f, 0.03f, 0.085f, 10, Vec3(0.42f, 0.44f, 0.42f), true);
         }
         box(-sx, 2.45f, -sz + 0.1f, sx, 2.7f, sz, dark);                        // cornice
         for (int i = -1; i <= 1; i += 2) box(i * sx - 0.08f, 1.05f, sz - 0.3f, i * sx + 0.08f, 2.45f, sz, dark);
@@ -446,13 +461,30 @@ void Furniture(MeshBuilder& mb, const Furn& f, float ceil, Rng& rng, float fy = 
         break;
     }
     case F_LAMP: {
-        float top = ceil - fy;
-        box(-0.012f, top - 0.75f, -0.012f, 0.012f, top, 0.012f, kIron);
-        box(-0.16f, top - 0.8f, -0.16f, 0.16f, top - 0.75f, 0.16f, kIron);
+        // a hanging hurricane lantern: ceiling rod and bail, tin smoke cap, a bulging glass globe in a wire guard
+        // with the flame inside, side air tubes down to the fuel font
+        const float top = ceil - fy, y0 = top - 1.08f;
+        const Vec3 tin = Vec3(0.16f, 0.15f, 0.13f), tinD = tin * 0.7f;
+        auto at = [&](float y) { return T(0, y, 0) * M; };
+        box(-0.008f, top - 0.74f, -0.008f, 0.008f, top, 0.008f, kIron);                         // rod
+        mb.Cylinder(Mat4::RotationZ(PI / 2) * T(0.002f, top - 0.785f, 0) * M, 0.045f, 0.045f, 0.004f, 10, kIron, false);  // bail
+        mb.Cylinder(at(y0), 0.075f, 0.082f, 0.05f, 16, tin);                                    // fuel font
+        mb.Cylinder(at(y0 + 0.05f), 0.05f, 0.04f, 0.018f, 12, kBrass);                          // burner
+        mb.Cylinder(at(y0 + 0.215f), 0.08f, 0.074f, 0.02f, 16, tin);                            // globe plate
+        mb.Cone(at(y0 + 0.235f), 0.072f, 0.06f, 16, tinD);                                      // smoke cap
+        for (int i = -1; i <= 1; i += 2) {                                                      // air tubes
+            box(i * 0.098f - 0.006f, y0 + 0.02f, -0.006f, i * 0.098f + 0.006f, y0 + 0.23f, 0.006f, tin);
+        }
+        for (int i = 0; i < 4; i++) {                                                           // wire guard
+            float a2 = PI / 4 + i * PI / 2, gx = cosf(a2) * 0.068f, gz = sinf(a2) * 0.068f;
+            box(gx - 0.002f, y0 + 0.068f, gz - 0.002f, gx + 0.002f, y0 + 0.215f, gz + 0.002f, kIron);
+        }
+        mb.Cylinder(at(y0 + 0.14f), 0.069f, 0.069f, 0.003f, 16, kIron, false);
         mb.sway = BM_LAMP;
-        box(-0.11f, top - 1.08f, -0.11f, 0.11f, top - 0.8f, 0.11f, kLampGlass);
+        mb.Cylinder(at(y0 + 0.068f), 0.038f, 0.06f, 0.072f, 16, kLampGlass * 0.42f, false);     // globe, smoked amber
+        mb.Cylinder(at(y0 + 0.14f), 0.06f, 0.036f, 0.075f, 16, kLampGlass * 0.42f, false);
+        mb.Cone(at(y0 + 0.07f), 0.009f, 0.045f, 8, Vec3(1.0f, 0.86f, 0.55f));                  // flame
         mb.sway = BM_TRIM;
-        box(-0.13f, top - 1.12f, -0.13f, 0.13f, top - 1.08f, 0.13f, kIron);
         break;
     }
     case F_RACK: {
@@ -1326,10 +1358,20 @@ void World::BuildMeshes(Renderer& r) {
         mb.Clear();
         mb.BoxMinMax(Mat4::Identity(), Vec3(-0.07f, 0, -0.07f), Vec3(0.07f, 3.0f, 0.07f), kWoodDark);
         mb.BoxMinMax(Mat4::Identity(), Vec3(-0.05f, 2.9f, -0.05f), Vec3(0.05f, 3.0f, 0.6f), kWoodDark);
+        // a hanging lantern under the arm: tin font, glass globe in a wire guard, smoke cap and bail
+        mb.BoxMinMax(Mat4::Identity(), Vec3(-0.006f, 2.82f, 0.544f), Vec3(0.006f, 2.9f, 0.556f), kIron);
+        mb.Cylinder(T(0, 2.4f, 0.55f), 0.1f, 0.11f, 0.07f, 14, kIron * 1.3f);
+        mb.Cylinder(T(0, 2.66f, 0.55f), 0.11f, 0.1f, 0.03f, 14, kIron * 1.3f);
+        mb.Cone(T(0, 2.69f, 0.55f), 0.1f, 0.1f, 14, kIron);
+        for (int i = 0; i < 4; i++) {
+            float a2 = PI / 4 + i * PI / 2;
+            mb.BoxMinMax(Mat4::Identity(), Vec3(cosf(a2) * 0.095f - 0.004f, 2.47f, 0.55f + sinf(a2) * 0.095f - 0.004f),
+                         Vec3(cosf(a2) * 0.095f + 0.004f, 2.66f, 0.55f + sinf(a2) * 0.095f + 0.004f), kIron);
+        }
         mb.sway = 1.0f;
-        mb.Box(T(0, 2.6f, 0.55f), Vec3(0.13f, 0.18f, 0.13f), kWindow);
+        mb.Cylinder(T(0, 2.47f, 0.55f), 0.055f, 0.085f, 0.095f, 14, kWindow, false);
+        mb.Cylinder(T(0, 2.565f, 0.55f), 0.085f, 0.055f, 0.095f, 14, kWindow, false);
         mb.sway = 0;
-        mb.Box(T(0, 2.82f, 0.55f), Vec3(0.16f, 0.04f, 0.16f), kIron);
         m.lamp = r.AddMesh(mb, "lamp");
     }
     {   // covered wagon
@@ -1379,15 +1421,60 @@ void World::BuildMeshes(Renderer& r) {
         mb.BoxMinMax(I, Vec3(-0.9f, 0.70f, -1.30f), Vec3(0.9f, 0.78f, -1.20f), under);   // axles
         mb.BoxMinMax(I, Vec3(-0.85f, 0.50f, 1.30f), Vec3(0.85f, 0.58f, 1.40f), under);
         mb.BoxMinMax(I, Vec3(-0.08f, 0.62f, -1.6f), Vec3(0.08f, 0.76f, 1.6f), under);     // perch
-        // the body: slightly bellied box
-        mb.BoxMinMax(I, Vec3(-0.72f, 1.05f, -1.15f), Vec3(0.72f, 2.25f, 0.85f), lacquer);
-        mb.BoxMinMax(I, Vec3(-0.78f, 1.05f, -1.05f), Vec3(0.78f, 1.45f, 0.75f), lacquer * 0.85f);   // belly
-        mb.BoxMinMax(I, Vec3(-0.80f, 1.40f, -1.10f), Vec3(0.80f, 1.46f, 0.80f), gold);             // pinstripe rail
+        // the body: an egg-shaped shell lofted from cross-sections - sides bowed out at the waist and tucked in
+        // below, the bottom swept up toward both ends - hung on leather thoroughbraces between front and rear jacks
+        {
+            const int NZ = 14;
+            const float z0 = -1.15f, z1 = 0.85f, zc = (z0 + z1) * 0.5f, hz = (z1 - z0) * 0.5f, yt = 2.25f;
+            auto section = [&](float z, std::vector<Vec3>& out) {
+                float t = (z - zc) / hz, yb = 1.02f + 0.3f * t * t;
+                float pinch = 1.0f - 0.06f * t * t;                       // ends slightly narrower
+                const float prof[][2] = {{0.70f, yt}, {0.76f, 1.85f}, {0.795f, 1.45f}, {0.75f, yb + 0.16f}, {0.6f, yb + 0.03f}, {0.3f, yb}};
+                out.clear();
+                for (int k = 0; k < 6; k++) out.push_back(Vec3(-prof[k][0] * pinch, prof[k][1], z));
+                for (int k = 5; k >= 0; k--) out.push_back(Vec3(prof[k][0] * pinch, prof[k][1], z));
+            };
+            std::vector<Vec3> A, B;
+            auto quad2 = [&](Vec3 p, Vec3 q, Vec3 r2, Vec3 s2, Vec3 c) { mb.Quad(I, p, q, r2, s2, c); mb.Quad(I, p, s2, r2, q, c); };
+            for (int i = 0; i < NZ; i++) {
+                float za = z0 + (z1 - z0) * i / NZ, zb = z0 + (z1 - z0) * (i + 1) / NZ;
+                section(za, A); section(zb, B);
+                for (size_t k = 0; k + 1 < A.size(); k++) {
+                    Vec3 c = (A[k].y < 1.3f && A[k + 1].y < 1.3f) ? lacquer * 0.7f : lacquer;
+                    quad2(A[k], A[k + 1], B[k + 1], B[k], c);
+                }
+                if (i == 0 || i == NZ - 1) {                              // end panels
+                    std::vector<Vec3>& E = i == 0 ? A : B;
+                    Vec3 cen(0, 1.7f, E[0].z);
+                    for (size_t k = 0; k + 1 < E.size(); k++) { mb.Tri(I, cen, E[k], E[k + 1], lacquer * 0.9f); mb.Tri(I, cen, E[k + 1], E[k], lacquer * 0.9f); }
+                    mb.Tri(I, cen, E.back(), E[0], lacquer * 0.9f); mb.Tri(I, cen, E[0], E.back(), lacquer * 0.9f);
+                }
+            }
+            // gold pinstripe along the waist, and a scroll panel framing the lower side
+            for (int sd = -1; sd <= 1; sd += 2) {
+                mb.BoxMinMax(I, Vec3(sd * 0.80f - 0.012f, 1.43f, z0 + 0.08f), Vec3(sd * 0.80f + 0.012f, 1.46f, z1 - 0.08f), gold);
+                mb.BoxMinMax(I, Vec3(sd * 0.787f - 0.01f, 1.22f, -0.95f), Vec3(sd * 0.787f + 0.01f, 1.24f, 0.7f), gold * 0.9f);
+                // thoroughbraces: two leather straps per side slung under the body from the rear jack to the front one
+                for (int k = 0; k < 10; k++) {
+                    float za = -1.55f + 3.0f * k / 10, zb = -1.55f + 3.0f * (k + 1) / 10;
+                    auto sag = [](float z) { float t = (z + 0.05f) / 1.5f; return 0.92f + 0.13f * t * t; };
+                    float xx = sd * 0.42f;
+                    mb.Quad(I, Vec3(xx - 0.05f, sag(za), za), Vec3(xx + 0.05f, sag(za), za), Vec3(xx + 0.05f, sag(zb), zb), Vec3(xx - 0.05f, sag(zb), zb), leather);
+                    mb.Quad(I, Vec3(xx - 0.05f, sag(za) - 0.04f, za), Vec3(xx - 0.05f, sag(zb) - 0.04f, zb), Vec3(xx + 0.05f, sag(zb) - 0.04f, zb), Vec3(xx + 0.05f, sag(za) - 0.04f, za), leather * 0.8f);
+                }
+                mb.BoxMinMax(I, Vec3(sd * 0.42f - 0.05f, 0.72f, -1.6f), Vec3(sd * 0.42f + 0.05f, 1.25f, -1.5f), under);   // rear jack
+                mb.BoxMinMax(I, Vec3(sd * 0.42f - 0.05f, 0.55f, 1.4f), Vec3(sd * 0.42f + 0.05f, 1.25f, 1.5f), under);     // front jack
+            }
+        }
         for (int sd = -1; sd <= 1; sd += 2) {   // windows and door panels
-            mb.BoxMinMax(I, Vec3(sd * 0.73f - 0.01f, 1.62f, -0.95f), Vec3(sd * 0.73f + 0.01f, 2.10f, -0.45f), Vec3(0.03f, 0.03f, 0.04f));
-            mb.BoxMinMax(I, Vec3(sd * 0.73f - 0.01f, 1.62f, 0.20f), Vec3(sd * 0.73f + 0.01f, 2.10f, 0.70f), Vec3(0.03f, 0.03f, 0.04f));
-            mb.BoxMinMax(I, Vec3(sd * 0.74f - 0.01f, 1.10f, -0.35f), Vec3(sd * 0.74f + 0.01f, 2.12f, 0.10f), lacquer * 1.2f);   // door
-            mb.BoxMinMax(I, Vec3(sd * 0.75f - 0.01f, 1.55f, -0.08f), Vec3(sd * 0.75f + 0.015f, 1.60f, 0.0f), gold);              // handle
+            mb.BoxMinMax(I, Vec3(sd * 0.76f - 0.015f, 1.62f, -0.92f), Vec3(sd * 0.76f + 0.015f, 2.10f, -0.48f), Vec3(0.03f, 0.03f, 0.04f));
+            mb.BoxMinMax(I, Vec3(sd * 0.76f - 0.015f, 1.62f, 0.22f), Vec3(sd * 0.76f + 0.015f, 2.10f, 0.62f), Vec3(0.03f, 0.03f, 0.04f));
+            for (float wz : {-0.94f, -0.46f, 0.2f, 0.64f})                                                                    // window frames
+                mb.BoxMinMax(I, Vec3(sd * 0.762f - 0.02f, 1.6f, wz - 0.02f), Vec3(sd * 0.762f + 0.02f, 2.12f, wz + 0.02f), gold * 0.75f);
+            mb.BoxMinMax(I, Vec3(sd * 0.79f - 0.012f, 1.25f, -0.36f), Vec3(sd * 0.79f + 0.012f, 1.42f, 0.11f), lacquer * 1.2f);   // door, lower panel
+            mb.BoxMinMax(I, Vec3(sd * 0.77f - 0.012f, 1.47f, -0.36f), Vec3(sd * 0.77f + 0.012f, 2.14f, -0.33f), gold * 0.75f);   // door edges
+            mb.BoxMinMax(I, Vec3(sd * 0.77f - 0.012f, 1.47f, 0.08f), Vec3(sd * 0.77f + 0.012f, 2.14f, 0.11f), gold * 0.75f);
+            mb.BoxMinMax(I, Vec3(sd * 0.80f - 0.01f, 1.50f, -0.08f), Vec3(sd * 0.80f + 0.02f, 1.55f, 0.0f), gold);               // handle
         }
         mb.BoxMinMax(I, Vec3(-0.80f, 2.25f, -1.22f), Vec3(0.80f, 2.32f, 0.92f), kWoodDark);   // roof
         for (int sd = -1; sd <= 1; sd += 2) mb.BoxMinMax(I, Vec3(sd * 0.76f - 0.03f, 2.32f, -1.15f), Vec3(sd * 0.76f + 0.03f, 2.48f, 0.85f), kIron * 1.5f);   // luggage rail
@@ -1401,10 +1488,15 @@ void World::BuildMeshes(Renderer& r) {
         mb.Quad(I, Vec3(-0.72f, 1.55f, 1.55f), Vec3(0.72f, 1.55f, 1.55f), Vec3(0.72f, 1.25f, 1.95f), Vec3(-0.72f, 1.25f, 1.95f), kWoodDark);   // foot rest
         mb.BoxMinMax(I, Vec3(-0.05f, 0.75f, 1.6f), Vec3(0.05f, 0.85f, 4.3f), under);             // tongue
         mb.BoxMinMax(I, Vec3(-0.8f, 0.78f, 3.0f), Vec3(0.8f, 0.85f, 3.08f), under);              // whiffletree
-        mb.sway = 1.0f;   // lamps glow at dusk
-        mb.Box(T(-0.86f, 1.95f, 0.95f), Vec3(0.08f, 0.13f, 0.08f), kWindow);
-        mb.Box(T(0.86f, 1.95f, 0.95f), Vec3(0.08f, 0.13f, 0.08f), kWindow);
-        mb.sway = 0;
+        for (int sd = -1; sd <= 1; sd += 2) {   // coach lamps on brackets: a brass-capped glass drum
+            mb.BoxMinMax(I, Vec3(sd * 0.76f - 0.02f, 1.86f, 0.9f), Vec3(sd * 0.86f, 1.89f, 0.94f), kIron);
+            mb.Cylinder(T(sd * 0.86f, 1.8f, 0.95f), 0.07f, 0.07f, 0.04f, 10, gold);
+            mb.Cylinder(T(sd * 0.86f, 2.04f, 0.95f), 0.08f, 0.05f, 0.05f, 10, gold);
+            mb.Cone(T(sd * 0.86f, 2.09f, 0.95f), 0.03f, 0.06f, 8, kIron);
+            mb.sway = 1.0f;   // lamps glow at dusk
+            mb.Cylinder(T(sd * 0.86f, 1.84f, 0.95f), 0.065f, 0.065f, 0.2f, 10, kWindow * 0.55f, false);
+            mb.sway = 0;
+        }
         if (withWheels) m.coach = r.AddMesh(mb, "coach");
         else m.coachBody = r.AddMesh(mb, "coach body");
         }
