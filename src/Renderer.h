@@ -103,6 +103,7 @@ struct SkinModel {
     Vec3 hipCenter; float hipHalfW = 0.18f, hipHalfD = 0.12f;   // outer surface of the clothes at belt height
     std::vector<SkinClip> clips;
     std::vector<SkinMarker> markers;
+    bool hasStrands[8] = {};        // per slot: strand hair (version 3), drawn instead of that slot's shells up close
     int Bone(const char* n) const { for (size_t i = 0; i < bones.size(); i++) if (bones[i].name == n) return (int)i; return -1; }
     int Clip(const char* n) const { for (size_t i = 0; i < clips.size(); i++) if (clips[i].name == n) return (int)i; return -1; }
     const SkinMarker* Marker(const char* n) const { for (auto& m : markers) if (m.name == n) return &m; return nullptr; }

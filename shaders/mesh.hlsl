@@ -358,11 +358,12 @@ float4 MeshPS(VOut i, bool front : SV_IsFrontFace) : SV_Target
         float n = TriNoise(lp * 9.0, ln);
         float cr = TriNoise(lp * 35.0 + 3.1, ln);
         float curv = saturate(length(fwidth(N)) / max(length(fwidth(P)), 1e-4) * 0.02);
-        float grain = TriNoise(lp * 160.0 + 0.7, ln);
-        s.albedo *= (0.84 + 0.26 * n) * (0.94 + 0.12 * grain);
+        float grain = TriNoise(lp * 420.0 + 0.7, ln);
+        // oiled, worked leather: smooth with a fine grain, soft creases and darker handled patches - not pebbled
+        s.albedo *= (0.86 + 0.22 * n) * (0.97 + 0.06 * grain);
         s.albedo = lerp(s.albedo, s.albedo * 1.45 + 0.015, curv * 0.22);           // edges rubbed lighter, but only a little
-        s.N = BumpN(N, P, (cr - 0.5) * 0.0018 + (n - 0.5) * 0.002 + (grain - 0.5) * 0.0004);
-        s.rough = 0.4 + 0.3 * n; s.wrap = 0.05; s.f0 = 0.04;
+        s.N = BumpN(N, P, (cr - 0.5) * 0.00035 + (n - 0.5) * 0.0003 + (grain - 0.5) * 0.00008);
+        s.rough = 0.34 + 0.22 * n; s.wrap = 0.05; s.f0 = 0.045;
     }
     else if (mid == 10)                    // hair & beard: strand coverage, Kajiya-Kay highlights
     {

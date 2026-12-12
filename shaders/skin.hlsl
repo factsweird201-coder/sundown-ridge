@@ -32,6 +32,7 @@ struct SkinVOut
     float4 tint : TEXCOORD5;
     float3 lpos : TEXCOORD6;    // bind-pose position (stable procedural detail)
     float2 fab : TEXCOORD7;     // x woven-fabric code, y metres per uv unit
+    float extra_w : TEXCOORD8;  // < 0: a hair cap with strands drawn over it
 };
 
 void Skin(SkinVIn v, out float3 p, out float3 n, out float3 t)
@@ -63,6 +64,27 @@ SkinVOut SkinVS(SkinVIn v)
     o.tint = v.tint;
     o.lpos = v.pos;
     o.fab = v.extra.yz;
+    o.extra_w = v.extra.w;
+    if (fmod(floor(v.mat.w / 128.0), 2.0) >= 1.0)
+    {
+        // hair strand: both vertices of a point sit on the hair's centre line; spread them across the view direction.
+        // Never thinner than a pixel; a hair finer than that keeps its true weight as partial coverage (tan.w), which
+        // the pixel shader dithers and TAA resolves into a fine, soft strand
+        float3 dir = normalize(t);
+        float3 V = camPos.xyz - p;
+        float dist = max(length(V), 1e-3);
+        float3 sd = cross(dir, V / dist);
+        float sl = length(sd);
+        sd = sl > 1e-3 ? sd / sl : normalize(cross(dir, float3(0, 1, 0)) + 1e-4);
+        float pix = 2.0 * dist * camFwd.w * screen.w;             // one pixel at this depth
+        float hw = v.tan.w * (1.0 - 0.75 * v.uv.y * v.uv.y);      // tapers to a fine tip
+        float hwp = max(hw, pix * 0.6);
+        // under a hat (extra.w: the band's height in the bind pose, its front tipped up) the hair is pressed flat: gone
+        if (v.extra.w > 0 && v.pos.y > v.extra.w + 0.13 * v.pos.z) hwp = 0;
+        p += sd * (v.uv.x * 2.0 - 1.0) * hwp;
+        o.wpos = p;
+        o.tan = float4(dir, saturate(hw / max(hwp, 1e-6) * max(v.mat.y, 1.0)));   // mat.y: 1 / the share of hairs drawn (LOD)
+    }
     o.pos = mul(float4(p, 1), viewProj);
     return o;
 }
@@ -227,6 +249,45 @@ float4 SkinPS(SkinVOut i, bool front : SV_IsFrontFace) : SV_Target
     float kind = i.mat.x;
     float flags = i.mat.w;
     float4 ta = tModA.Sample(sWrap, i.uv);
+    if (fmod(floor(flags / 128.0), 2.0) >= 1.0)
+    {
+        // ---- a single hair. Coverage: the strand's soft cross profile x its sub-pixel weight, dithered (TAA blends it)
+        float cov = ta.a * i.tan.w;
+        float dth = frac(Hash12(i.pos.xy + frac(camPos.w * 7.31) * 113.0) + i.uv.y * 0.37);
+        if (cov < 0.08 + dth * 0.85) discard;
+        float rnd = saturate(length(i.nrm) - 1.0);                 // per hair: a few lighter, sun-bleached; a few darker
+        float3 Ns = normalize(i.nrm);
+        float3 Th = normalize(i.tan.xyz);
+        float3 P = i.wpos;
+        float3 V = normalize(camPos.xyz - P);
+        float3 L = sunDir.xyz;
+        // head hair: dyed (tint pre-divided by the map's mean luma); beard: the skin slot's tint is the hair colour, a < 0
+        float3 col = i.tint.w > 0 ? i.tint.rgb * Luma(ta.rgb) : (i.tint.w < 0 ? i.tint.rgb * Luma(ta.rgb) * 1.2 : ta.rgb);
+        col *= 0.85 + 0.32 * rnd;
+        col = lerp(col, Luma(col).xxx * 1.15, step(0.93, rnd) * 0.5);      // the odd grey-white hair
+        // deep in the hair the light is blocked by the hairs above: the roots sit in shade, the tips are lit
+        float occ = lerp(0.55, 1.0, saturate(i.uv.y * 1.3 + 0.1));
+        float shadow = misc.w > 0.5 ? 1.0 : SunShadow(P, Ns);
+        float3 sun = sunColor.rgb * CloudShadow(P) * shadow * IndoorSun(P, 1.0);
+        // diffuse around the strand (Kajiya-Kay), softened toward the scalp normal so the mass reads as a volume
+        float tl = dot(Th, L), tv = dot(Th, V);
+        float diff = lerp(saturate(dot(Ns, L) * 0.7 + 0.3), sqrt(saturate(1 - tl * tl)), 0.5);
+        // Marschner-style lobes: R (white, shifted toward the root), TRT (hair-coloured, wider, toward the tip),
+        // TT (light through the hair when it is behind: the bright rim of back-lit hair)
+        float sinL = tl, sinV = tv;
+        float cosD = cos(0.5 * (asin(clamp(sinL, -1, 1)) - asin(clamp(sinV, -1, 1))));
+        float sh = sinL + sinV;
+        float R = exp(-pow(sh + 0.12, 2) / 0.012) * cosD;
+        float TRT = exp(-pow(sh - 0.2, 2) / 0.05) * cosD;
+        float TT = pow(saturate(-dot(L, V)), 6.0) * saturate(1.0 - abs(sh) * 0.8);
+        float3 spec = R * 0.22 + TRT * 0.5 * col + TT * 0.9 * col;
+        float3 c = sun * (col * diff * occ + spec * occ);
+        c += Ambient(Ns, 1.0) * col * occ * 0.9;
+        c += SkyColor(reflect(-V, Ns)) * 0.03 * occ;
+        c *= lerp(1.0, 0.7, Indoor(P) * 0.5);
+        c = lerp(c, float3(1.2, 0.25, 0.15), i.mat.z);
+        return float4(ApplyFog(c, P), 1);
+    }
     if (fmod(flags, 2.0) >= 1.0)
     {
         // alpha-tested cards (hair, brows, lashes): dither the soft edge so it stays thin but not jagged
@@ -342,10 +403,15 @@ float4 SkinPS(SkinVOut i, bool front : SV_IsFrontFace) : SV_Target
     else if (kind < 1.5)                    // eyes: wet cornea
     {
         s.rough = 0.05; s.f0 = 0.03; s.wrap = 0.2; s.ao = 0.9;
+        // sclera: never paper white; ivory, a little pink with fine vessels toward the corners
+        float wht = saturate((Luma(s.albedo) - 0.35) * 3.0);
+        float ves = SkinNoise(lp * 900.0);
+        s.albedo = lerp(s.albedo, s.albedo * float3(0.93, 0.84, 0.78) * (0.94 + 0.06 * ves), wht);
     }
     else if (kind < 2.5)                    // hair cards: strand-aligned (Kajiya-Kay) highlights
     {
         s.rough = 0.55; s.wrap = 0.25; s.ao = lerp(0.55, 1.0, ta.a);
+        if (i.extra_w < 0) { s.albedo *= 0.55; s.ao *= 0.6; }   // strands drawn over this cap: it is the shadowed hair beneath
         if (fmod(floor(flags / 8.0), 2.0) < 1.0)
         {   // head hair: dark at the roots, the tufts' tips lighter and catching the light
             s.ao *= 0.68 + 0.1 * shell;

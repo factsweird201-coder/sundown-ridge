@@ -18,6 +18,8 @@ from mathutils import Vector, Matrix, Quaternion
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import garments
 import skinage
+import strands
+import gear
 
 from bl_ext.user_default.mpfb.services.humanservice import HumanService
 from bl_ext.user_default.mpfb.services.objectservice import ObjectService
@@ -39,19 +41,24 @@ def age(years):  # MakeHuman: 0 -> 1 yr, 0.1875 -> 11, 0.5 -> 25, 1 -> 90
 
 VARIANTS = {
     "drifter": dict(skin="jartur69_middleage_slavic_male_with_genitals_and_beard.mhmat", age=42, muscle=0.68, weight=0.52,
-                    height=0.5, race=(0.0, 1.0, 0.0), hair="short02.mhclo", brows="eyebrow009.mhclo", eyes="brown",
+                    height=0.5, race=(0.0, 1.0, 0.0), hair="short02.mhclo", brows="eyebrow009.mhclo", eyes="brown", strands=dict(count=40000), gear=("braces", "spurs"),
                     clothes=["elvs_male_shirt_untucked_bd1.mhclo", "elvs_male_trouser.mhclo", "punkduck_riding_boots.mhclo"]),
     "townsman": dict(skin="middleage_caucasian_male.mhmat", age=50, muscle=0.5, weight=0.6, height=0.44, race=(0.0, 1.0, 0.0),
                      hair="short03.mhclo", brows="eyebrow001.mhclo", eyes="bluegreen",
+                     strands=dict(count=36000, top_len=(0.035, 0.05)), gear=("braces",),
                      clothes=["elvs_male_shirt_tie_tucked1.mhclo", "mindfront_male_trousers_1.mhclo", "mindfront_shoes_biker_boots_male.mhclo"]),
     "elder": dict(skin="old_caucasian_male.mhmat", age=66, muscle=0.42, weight=0.5, height=0.4, race=(0.0, 1.0, 0.0),
                   hair="short04.mhclo", brows="eyebrow006.mhclo", eyes="grey",
+                  strands=dict(count=30000, top_len=(0.03, 0.05), volume=0.005), gear=("braces",),
                   clothes=["elvs_male_shirt_untucked_bd1.mhclo", "mindfront_male_trousers_2.mhclo", "mindfront_shoes_biker_boots_male.mhclo"]),
     "rancher": dict(skin="mindfront_skin_male_african_middleage.mhmat", age=40, muscle=0.66, weight=0.55, height=0.5,
                     race=(1.0, 0.0, 0.0), hair="short01.mhclo", brows="eyebrow010.mhclo", eyes="brown",
+                    strands=dict(count=45000, top_len=(0.009, 0.015), side_len=(0.005, 0.009), kink=1.3, lift=(50, 75),
+                                 volume=0.005, clump=0.3), gear=("spurs",),
                     clothes=["elvs_male_shirt_untucked_bd1.mhclo", "punkduck_male_classic_jeans.mhclo", "punkduck_riding_boots.mhclo"]),
     "outlaw": dict(skin="toigo_light_skin_male_bronze.mhmat", age=34, muscle=0.62, weight=0.45, height=0.47, race=(0.0, 0.7, 0.3),
                    hair="short02.mhclo", brows="eyebrow002.mhclo", eyes="brownlight",
+                   strands=dict(count=40000, top_len=(0.05, 0.075)), gear=("braces", "spurs"),
                    clothes=["elvs_male_shirt_untucked_bd1.mhclo", "punkduck_male_classic_jeans.mhclo", "punkduck_medieval_boots.mhclo"]),
 }
 
@@ -690,6 +697,30 @@ def slot_of(obj, kind, v):
     return 1
 
 
+def crop_hair_cap(basemesh, caps, keep=0.62, floor=0.003):
+    """Pull the hair cap in toward the skull (to `keep` of its height off the skin, at least `floor`): the strands
+    grown over it give the hair its volume, so the cap itself sits close, a cropped shape rather than a helmet."""
+    from mathutils.bvhtree import BVHTree
+    bm_w = basemesh.matrix_world
+    dg = bpy.context.evaluated_depsgraph_get()
+    eb = basemesh.evaluated_get(dg); me = eb.to_mesh()                  # with the body and face shaping applied
+    bvh = BVHTree.FromPolygons([bm_w @ v.co for v in me.vertices], [tuple(p.vertices) for p in me.polygons])
+    eb.to_mesh_clear()
+    for o in caps:
+        mw, mi = o.matrix_world, o.matrix_world.inverted()
+        sets = [kb.data for kb in o.data.shape_keys.key_blocks] if o.data.shape_keys else [o.data.vertices]
+        for data in sets:
+            for pt in data:
+                w = mw @ pt.co
+                loc, _, _, dist = bvh.find_nearest(w, 0.1)
+                if loc is None:
+                    continue
+                nd = max(dist * keep, min(dist, floor))
+                pt.co = mi @ (loc + (w - loc) * (nd / max(dist, 1e-6)))
+        o.data.update()
+        print(f"  hair cap cropped toward the skull: {o.name}")
+
+
 def export(name, v):
     clear_scene()
     basemesh, rig, eye_mat = build(v, name)
@@ -705,6 +736,8 @@ def export(name, v):
                 except Exception:
                     pass
     hang_arms(rig)
+    if v.get("strands"):
+        crop_hair_cap(basemesh, [o for o in meshes if (ObjectService.get_object_type(o) or "").lower() == "hair"])
     dg = bpy.context.evaluated_depsgraph_get()
 
     # baked occlusion: collar on neck, belt line, armpits, inside folds, between fingers, eye sockets and nostrils
@@ -772,6 +805,24 @@ def export(name, v):
         hd, _ = find_images(o.material_slots[0].material if o.material_slots else None)
         # widened past the fuzzy edge so the shading runs a little below the hairline, the way cropped hair thins out
         hair_alpha = np.clip(blur(image_pixels(hd)[..., 3].astype(np.float32), 20) * 1.7, 0, 1) if hd is not None else None
+        hair_alpha_raw = np.clip(blur(image_pixels(hd)[..., 3].astype(np.float32), 12) * 1.8, 0, 1) if hd is not None else None   # where hair grows (the card map itself is patchy)
+        eo_.to_mesh_clear()
+        break
+
+    # the brow cards (game space) and their coverage: where the eyebrow hairs root
+    brow_src = None
+    for o in meshes:
+        if (ObjectService.get_object_type(o) or "").lower() != "eyebrows":
+            continue
+        eo_ = o.evaluated_get(dg); me_ = eo_.to_mesh(); mw_ = o.matrix_world
+        bv_ = np.array([(-c.x, c.z, -c.y) for c in (mw_ @ vv.co for vv in me_.vertices)])
+        me_.calc_loop_triangles()
+        bt_ = np.array([tuple(t.vertices) for t in me_.loop_triangles])
+        uvl = me_.uv_layers.active.data
+        buv_ = np.array([[tuple(uvl[li].uv) for li in t.loops] for t in me_.loop_triangles])
+        bd_, _ = find_images(o.material_slots[0].material if o.material_slots else None)
+        if bd_ is not None and len(bt_):
+            brow_src = (bv_, bt_, buv_, blur(image_pixels(bd_)[..., 3].astype(np.float32), 2))
         eo_.to_mesh_clear()
         break
 
@@ -835,6 +886,7 @@ def export(name, v):
 
     # the eyeballs' centres (game space), the frame the face's age lines are placed in
     eye_c = None
+    eye_r = 0.012
     for o in meshes:
         if classify(o) == K_EYE:
             eo = o.evaluated_get(dg); me = eo.to_mesh()
@@ -845,10 +897,26 @@ def export(name, v):
             Ge = np.column_stack([-co[:, 0], co[:, 2], -co[:, 1]])
             m = Ge[:, 0] < np.median(Ge[:, 0])
             eye_c = (Ge[m].mean(0), Ge[~m].mean(0))
+            eye_r = float(np.median(np.linalg.norm(Ge[m] - eye_c[0], axis=1)))
             print(f"  eyes at {eye_c[0].round(3)} {eye_c[1].round(3)}")
             break
 
+    # the face's skin (blender world space) for the eyes: lid occlusion and the tear line
+    eb_ = basemesh.evaluated_get(dg); me_s = eb_.to_mesh()
+    mws = basemesh.matrix_world
+    skin_w = np.array([tuple(mws @ vv.co) for vv in me_s.vertices])
+    skin_f = [tuple(pp.vertices) for pp in me_s.polygons]
+    skin_bvh = BVHTree.FromPolygons([Vector(c) for c in skin_w], skin_f)
+    ek = {}
+    for pp in me_s.polygons:
+        for ek_ in pp.edge_keys:
+            ek[ek_] = ek.get(ek_, 0) + 1
+    skin_border = [e for e, c in ek.items() if c == 1]
+    eb_.to_mesh_clear()
+
     materials, submeshes = [], []
+    garment_geo = {}
+    beard_src = None
     V_pos, V_nrm, V_uv, V_tan, V_j, V_w, I = [], [], [], [], [], [], []
     vbase = 0
     for o in meshes:
@@ -918,11 +986,31 @@ def export(name, v):
         d2 = sum(np.linalg.norm(tu[:, a] - tu[:, b], axis=1).sum() for a, b in ((0, 1), (1, 2), (2, 0)))
         uvq = int(np.clip(round(d3 / max(d2, 1e-6) * 40), 1, 255))
         obj_arrays = (V_pos[-1], V_nrm[-1], V_tan[-1], V_uv[-1], V_j[-1], V_w[-1])
+        if kind == K_EYE:
+            # the lids shade the eyeball: occlusion from the face's skin, cast from every eye vertex, painted into the eye map
+            rng_e = np.random.default_rng(4)
+            dirs = rng_e.normal(size=(40, 3)); dirs /= np.linalg.norm(dirs, axis=1, keepdims=True)
+            occ = np.zeros(len(P), np.float32)
+            for i_, (pp, nn_) in enumerate(zip(P, Nn)):
+                hits = 0; tot = 0
+                for dd in dirs:
+                    c_ = float(np.dot(dd, nn_))
+                    if c_ <= 0.05:
+                        continue
+                    tot += c_
+                    if skin_bvh.ray_cast(Vector(pp + nn_ * 0.0004), Vector(dd), 0.025)[0] is not None:
+                        hits += c_
+                occ[i_] = hits / max(tot, 1e-6)
+            EAO, _ = raster_attrs(UV, inv[tl].reshape(-1, 3), (1 - 0.8 * occ)[:, None], 1024)
+            AO[o.name] = blur(np.clip(EAO[..., 0], 0, 1).astype(np.float32), 4)
+            print(f"  eye lid occlusion: mean {1 - occ.mean():.2f}, min {1 - occ.max():.2f}")
+        if kind in (K_CLOTH, K_LEATHER) and slot_of(o, kind, v) in (1, 2, 3):
+            garment_geo[{1: "shirt", 2: "trousers", 3: "boots"}[slot_of(o, kind, v)]] = (V_pos[-1].copy(), V_j[-1].copy(), V_w[-1].copy(), inv[tl].reshape(-1, 3).copy())
         shells_added = 0
         for mi in np.unique(tm):
             mat = o.material_slots[mi].material if mi < len(o.material_slots) else None
             diff, nrm = find_images(mat)
-            size = {K_SKIN: 2048, K_EYE: 256, K_HAIR: 1024, K_TEETH: 256}.get(kind, 1024)
+            size = {K_SKIN: 2048, K_EYE: 1024, K_HAIR: 1024, K_TEETH: 256}.get(kind, 1024)
             alpha = kind == K_HAIR
             if kind == K_SKIN and diff is not None:
                 # skin: the normal map carries pores (generated when the skin has none) and the facial-hair mask in alpha
@@ -945,10 +1033,33 @@ def export(name, v):
                 Whand = np.where(np.isin(J[vi], handb), W[vi], 0).sum(1).astype(np.float32)
                 HM, _ = raster_attrs(UV, inv[tl].reshape(-1, 3), Whand[:, None], 2048)
                 handm = blur(np.clip(HM[..., 0] * 1.4 - 0.2, 0, 1), 3)
+                # veins and fingernails: the back of the hand faces out (arms hang, palms in), nails on the last joints
+                Pg_h = np.column_stack([-P[:, 0], P[:, 2], -P[:, 1]])
+                Ng_h = np.column_stack([-Nn[:, 0], Nn[:, 2], -Nn[:, 1]])
+                outw = np.clip(Ng_h[:, 0] * np.sign(Pg_h[:, 0]), 0, 1)
+                handonly = [bidx[b] for b in bidx if b.startswith(("hand", "thumb", "index", "middle", "ring", "pinky"))]
+                Wh_only = np.where(np.isin(J[vi], handonly), W[vi], 0).sum(1)
+                forearm = [bidx[b] for b in bidx if b.startswith("lowerarm")]
+                Wfa = np.where(np.isin(J[vi], forearm), W[vi], 0).sum(1)
+                distal = [b for b in bidx if b.startswith(("thumb_03", "index_03", "middle_03", "ring_03", "pinky_03"))]
+                tipv = np.zeros(len(P), np.float32); nailv = np.zeros(len(P), np.float32)
+                for b in distal:
+                    wb = np.where(J[vi] == bidx[b], W[vi], 0).sum(1)
+                    hd_ = np.array(bone_rec[bidx[b]][2])
+                    dd = np.linalg.norm(Pg_h - hd_, axis=1)
+                    t_ = np.clip(dd / 0.024, 0, 1) * (wb > 0.3)
+                    tipv = np.maximum(tipv, t_)
+                    # the nail faces out from the finger's pad: thumb forward-ish, fingers outward
+                    face_ = np.clip(Ng_h[:, 2], 0, 1) if b.startswith("thumb") else outw
+                    nailv = np.maximum(nailv, wb * np.clip((face_ - 0.4) / 0.3, 0, 1) * np.clip((t_ - 0.35) / 0.25, 0, 1))
+                HA_, _ = raster_attrs(UV, inv[tl].reshape(-1, 3), np.column_stack([Wh_only * outw, Wfa, nailv, tipv]).astype(np.float32), 2048)
+                hand_mul, hand_h = skinage.hand_detail(HA_, mpt=(uvq / 40.0) / 2048)
+                print(f"  hands: veins over {np.mean(HA_[..., 0] > 0.3) * 100:.2f}%, nails {np.mean(HA_[..., 2] > 0.4) * 100:.3f}% of the skin map")
                 print(f"  hands: {np.mean(handm > 0.5) * 100:.2f}% of the skin map")
-                def weather_hands(px, hm=handm):
+                def weather_hands(px, hm=handm, hmul=hand_mul):
                     if px.shape[0] != hm.shape[0]:
                         return px
+                    px = px.copy(); px[..., :3] = np.clip(px[..., :3] * hmul, 0, 1)
                     rgb = px[..., :3]
                     lum = rgb.mean(axis=2)
                     crease = np.clip((blur(lum, 4) - lum) * 5.0 - 0.05, 0, 1)          # knuckle lines, nail folds, palm creases
@@ -995,6 +1106,7 @@ def export(name, v):
                     med = float(np.median(alb[..., :3].mean(axis=2)))
                     sun = float(np.clip((med - 0.12) / 0.35, 0.3, 1.0))
                     fmul, fh = skinage.face_detail(F8, age, sun, eh)
+                    fh = fh + (hand_h if hand_h.shape == fh.shape else resize_to(hand_h, *fh.shape))
                     tilt = garments.height_to_normal_tilt(resize_to(fh, 1024, 1024), (uvq / 40.0) / 1024)
                     npx_pre = npx.copy()
                     keep = npx[..., 3].copy(); npx = detail_normal(npx, tilt, 1024); npx[..., 3] = keep
@@ -1018,10 +1130,18 @@ def export(name, v):
                         def post_head_ao(px, ao=AO[o.name], f=phb):
                             return apply_ao(f(px), ao, 0.85, warm=True)
                         post_head_base = post_head_ao
-                ta = add_tex(diff, 0, size, False, post_skin)
+                # roughness in the body map's alpha: working hands dry and matte, the rest a little less so
+                ps_r = post_skin
+                def post_skin_rough(px, f=ps_r, hm=handm):
+                    px = f(px)
+                    if px.shape[0] != hm.shape[0]:
+                        return px
+                    px = px.copy(); px[..., 3] = np.clip(0.52 + 0.16 * hm, 0, 1)
+                    return px
+                ta = add_tex(diff, 0, size, False, post_skin_rough)
                 textures.append((1, normal_chain(npx, 1024)))
                 tb = len(textures) - 1
-                flags = slot_of(o, kind, v) << 8
+                flags = (slot_of(o, kind, v) << 8) | 0x40
                 materials.append((kind, ta, tb, 0.48, flags))
                 keep_t = tm == mi
                 if cloth_bvh is not None:
@@ -1112,6 +1232,7 @@ def export(name, v):
                     vmask = np.where(isl, hmask[vy, vx], 0.0)
                     bt = head_t & (vmask[Lt] > 0.02).any(1)
                     gp, gn, gt, guv, gj, gw = obj_arrays
+                    beard_src = (gp.copy(), gn.copy(), gj.copy(), gw.copy(), Lt[bt].copy(), UVh.copy(), hmask.copy())
                     nv_o = len(gp)
                     for k_ in (1, 2, 3):
                         V_pos.append(gp + gn * (0.0016 * k_)); V_nrm.append(gn); V_tan.append(gt); V_uv.append(guv); V_j.append(gj); V_w.append(gw)
@@ -1217,12 +1338,155 @@ def export(name, v):
         vbase += len(uniq)
         eo.to_mesh_clear()
 
+    # modelled gear on the clothes: braces, buttons, spurs (tools/gear.py), skinned from the garment beneath
+    if v.get("gear") and garment_geo:
+        from mathutils.kdtree import KDTree
+        surf = {k: gear.Surface(g[0], g[3]) for k, g in garment_geo.items()}
+        bones_g = {bn: np.array(hd, dtype=np.float64) for bn, _, hd in bone_rec}
+        built = gear.build(surf, bones_g, bones_g["pelvis"][1] + 0.03, want=v["gear"])
+        for key, (part, (alb, nrmap), gkind, grough) in built.items():
+            P_, N_, UV_, T_, F_ = part.arrays()
+            src = garment_geo[part.on]
+            kd = KDTree(len(src[0]))
+            for i_, pp in enumerate(src[0]):
+                kd.insert(Vector(pp), i_)
+            kd.balance()
+            near = np.array([kd.find(Vector(pp))[1] for pp in P_])
+            textures.append((0, albedo_chain(alb, alb.shape[0], False)))
+            ta_g = len(textures) - 1
+            tb_g = -1
+            if nrmap is not None:
+                textures.append((1, normal_chain(nrmap, nrmap.shape[0])))
+                tb_g = len(textures) - 1
+            materials.append((gkind, ta_g, tb_g, grough, (8 << 8) | (40 << 24)))
+            V_pos.append(P_.astype(np.float32)); V_nrm.append(N_.astype(np.float32)); V_uv.append(UV_.astype(np.float32))
+            V_tan.append(T_.astype(np.float32)); V_j.append(src[1][near]); V_w.append(src[2][near])
+            sel = (F_ + vbase).reshape(-1).astype(np.uint32)
+            submeshes.append((len(materials) - 1, len(I) and sum(len(x) for x in I), len(sel)))
+            I.append(sel)
+            vbase += len(P_)
+            print(f"  gear {key}: {len(P_)} verts, {len(F_)} tris on the {part.on}")
+
+    # tear line: a thin wet strip along each lower lid, between the lid's margin and the eyeball
+    if eye_c is not None and skin_border:
+        hb = bidx.get("head", 0)
+        for ec in eye_c:
+            cw = np.array([-ec[0], -ec[2], ec[1]])                            # game -> blender world
+            # where the lower lid's skin starts to cover the eyeball, round the lower arc: that line is the lid margin
+            fwd = np.array([0, -1.0, 0]); rt = np.array([1.0, 0, 0]); upv = np.array([0, 0, 1.0])
+            sph = lambda phi, th: cw + eye_r * (math.cos(phi) * fwd + math.sin(phi) * (math.cos(th) * rt + math.sin(th) * upv))
+            qs, ms = [], []
+            for th in np.radians(np.linspace(200, 340, 26)):
+                hit = None
+                for phi in np.radians(np.arange(8, 75, 1.0)):
+                    sp_ = sph(phi, th)
+                    if skin_bvh.ray_cast(Vector(sp_ + fwd * 0.0003), Vector(fwd), 0.006)[0] is not None:
+                        hit = phi; break
+                if hit is None:
+                    continue
+                qs.append(sph(hit + math.radians(1.5), th) + fwd * 0.0004)      # tucked just under the lid's edge
+                ms.append(sph(hit - math.radians(5), th) + fwd * 0.00025)       # out on the eyeball
+            print(f"  tear line: {len(qs)} margin points round this eye (radius {eye_r * 1000:.1f} mm)")
+            if len(qs) < 6:
+                continue
+            q = np.array(qs); m_ = np.array(ms)
+            G_ = lambda a: np.column_stack([-a[:, 0], a[:, 2], -a[:, 1]])
+            A_, B_ = G_(q + (q - cw) * 0.0), G_(m_)
+            k_ = len(A_)
+            Pq = np.empty((k_ * 2, 3), np.float32); Pq[0::2] = A_; Pq[1::2] = B_
+            up_ = (A_ + B_) * 0.5 - G_(cw[None])[0]
+            up_ = up_ / np.linalg.norm(up_, axis=1, keepdims=True)
+            Nq = np.repeat(up_, 2, axis=0).astype(np.float32)
+            UVq = np.zeros((k_ * 2, 2), np.float32); UVq[1::2, 0] = 1; UVq[:, 1] = np.repeat(np.linspace(0, 1, k_), 2)
+            tg_ = np.gradient(A_, axis=0); tg_ /= np.maximum(np.linalg.norm(tg_, axis=1, keepdims=True), 1e-9)
+            Tq = np.column_stack([np.repeat(tg_, 2, axis=0), np.ones(k_ * 2)]).astype(np.float32)
+            Fq = []
+            for i_ in range(k_ - 1):
+                a_ = i_ * 2
+                Fq += [(a_, a_ + 1, a_ + 3), (a_, a_ + 3, a_ + 2)]
+            Fq = np.array(Fq)
+            if np.dot(np.cross(Pq[1] - Pq[0], Pq[3] - Pq[0]), Nq[0]) > 0:        # clockwise seen from outside
+                Fq = Fq[:, [0, 2, 1]]
+            if "tear" not in tex_key:
+                wet = np.zeros((16, 16, 4), np.float32); wet[..., :3] = (0.78, 0.6, 0.56); wet[..., 3] = 1
+                textures.append((0, albedo_chain(wet, 16, False))); tex_key["tear"] = len(textures) - 1
+                materials.append((K_EYE, tex_key["tear"], -1, 0.05, 2 | (6 << 8) | (40 << 24)))
+                tear_mat = len(materials) - 1
+            V_pos.append(Pq); V_nrm.append(Nq); V_uv.append(UVq); V_tan.append(Tq)
+            V_j.append(np.tile(np.array([hb, 0, 0, 0], np.uint8), (k_ * 2, 1))); V_w.append(np.tile(np.array([255, 0, 0, 0], np.uint8), (k_ * 2, 1)))
+            sel = (Fq + vbase).reshape(-1).astype(np.uint32)
+            submeshes.append((tear_mat, len(I) and sum(len(x) for x in I), len(sel)))
+            I.append(sel)
+            vbase += k_ * 2
+            print(f"  tear line: {k_} points along the lower lid")
+
+    # individual hairs over the cap (version 3 files): polylines the game builds into camera-facing ribbons
+    strand_chunk = None
+    s_groups, s_recs = [], []
+    if v.get("strands") and hair_bvh is not None:
+        t0 = time.time()
+        sp, sn, sr = strands.grow_hair(np.array([tuple(c) for c in hair_v]), np.array(hair_tri_v), np.array(hair_tuv),
+                                       hair_alpha_raw, hair_bvh, seed=len(name) * 31 + 7, **v["strands"])
+        textures.append((0, albedo_chain(strands.strand_texture(), 64, False)))
+        flags_s = 2 | 0x80 | (4 << 8) | (40 << 24)
+        materials.append((K_HAIR, len(textures) - 1, -1, 0.5, flags_s))
+        hb = bidx.get("head", 0)
+        st = np.dtype([("p", "<f4", (sp.shape[1], 3)), ("n", "<f4", 3), ("j", "u1", 4), ("w", "u1", 4), ("hw", "<f4"), ("r", "<f4")])
+        rec = np.zeros(len(sp), dtype=st)
+        rec["p"] = sp; rec["n"] = sn; rec["j"][:, 0] = hb; rec["w"][:, 0] = 255; rec["hw"] = 0.0002; rec["r"] = sr
+        s_groups.append((len(materials) - 1, sum(len(r) for r in s_recs), len(rec))); s_recs.append(rec)
+        lens = np.linalg.norm(np.diff(sp, axis=1), axis=2).sum(1)
+        print(f"  hair strands: {len(sp)} x {sp.shape[1]} points, length {np.percentile(lens, 5) * 100:.1f}..{np.percentile(lens, 95) * 100:.1f} cm ({time.time() - t0:.0f} s)")
+
+    if v.get("strands") and brow_src is not None:
+        bv_, bt_, buv_, ba_ = brow_src
+        bvh_br = BVHTree.FromPolygons([Vector(p) for p in bv_], [tuple(int(i) for i in t) for t in bt_])
+        sp, sn, sr = strands.grow_brows(bv_, bt_, buv_, ba_, bvh_br, seed=len(name) * 13 + 1)
+        if len(sp):
+            if not s_recs:
+                textures.append((0, albedo_chain(strands.strand_texture(), 64, False)))
+            materials.append((K_HAIR, len(textures) - 1, -1, 0.5, 2 | 0x80 | (5 << 8) | (40 << 24)))
+            P_h = s_recs[0].dtype["p"].shape[0] if s_recs else sp.shape[1]
+            q = np.linspace(0, sp.shape[1] - 1, P_h)
+            sp = np.stack([np.stack([np.interp(q, np.arange(sp.shape[1]), sp[i, :, a]) for a in range(3)], -1) for i in range(len(sp))]).astype(np.float32)
+            st = np.dtype([("p", "<f4", (P_h, 3)), ("n", "<f4", 3), ("j", "u1", 4), ("w", "u1", 4), ("hw", "<f4"), ("r", "<f4")])
+            rec = np.zeros(len(sp), dtype=st)
+            rec["p"] = sp; rec["n"] = sn; rec["j"][:, 0] = bidx.get("head", 0); rec["w"][:, 0] = 255; rec["hw"] = 0.00009; rec["r"] = sr
+            s_groups.append((len(materials) - 1, sum(len(r) for r in s_recs), len(rec))); s_recs.append(rec)
+            print(f"  brow strands: {len(sp)}")
+    if v.get("strands") and beard_src is not None:
+        # the beard as hairs: drawn when the character wears a full beard (the shells give stubble)
+        t0 = time.time()
+        bv, bn_, bj, bw_, btri, buv, bmask = beard_src
+        from mathutils.bvhtree import BVHTree
+        bvh_b = BVHTree.FromPolygons([Vector(p) for p in bv], [tuple(int(i) for i in t) for t in btri])
+        sp, sn, sr, rt = strands.grow_beard(bv, bn_, btri, buv, bmask, bvh_b, count=26000, seed=len(name) * 17 + 3)
+        if len(sp):
+            if not s_recs:
+                textures.append((0, albedo_chain(strands.strand_texture(), 64, False)))
+            materials.append((K_HAIR, len(textures) - 1, -1, 0.5, 2 | 0x80 | (0 << 8) | (40 << 24)))
+            st = np.dtype([("p", "<f4", (sp.shape[1], 3)), ("n", "<f4", 3), ("j", "u1", 4), ("w", "u1", 4), ("hw", "<f4"), ("r", "<f4")])
+            rec = np.zeros(len(sp), dtype=st)
+            rec["p"] = sp; rec["n"] = sn; rec["j"] = bj[rt[:, 0]]; rec["w"] = bw_[rt[:, 0]]; rec["hw"] = 0.00022; rec["r"] = sr
+            if s_recs and s_recs[0].dtype["p"].shape != st["p"].shape:      # one point count per file: pad to the hair's
+                P_h = s_recs[0].dtype["p"].shape[0]
+                q = np.linspace(0, sp.shape[1] - 1, P_h)
+                sp2 = np.stack([np.stack([np.interp(q, np.arange(sp.shape[1]), sp[:, :, a][i]) for a in range(3)], -1) for i in range(len(sp))]).astype(np.float32)
+                rec2 = np.zeros(len(sp), dtype=s_recs[0].dtype)
+                for f_ in ("n", "j", "w", "hw", "r"):
+                    rec2[f_] = rec[f_]
+                rec2["p"] = sp2; rec = rec2
+            s_groups.append((len(materials) - 1, sum(len(r) for r in s_recs), len(rec))); s_recs.append(rec)
+            print(f"  beard strands: {len(sp)} ({time.time() - t0:.0f} s)")
+    if s_recs:
+        strand_chunk = (sum(len(r) for r in s_recs), s_recs[0].dtype["p"].shape[0], s_groups, np.concatenate(s_recs))
+
     pos = np.concatenate(V_pos).astype(np.float32)
     print(f"  height {pos[:, 1].max() - pos[:, 1].min():.3f} m, {len(pos)} verts, {sum(len(x) for x in I) // 3} tris, {len(textures)} textures")
     os.makedirs(OUT, exist_ok=True)
     path = os.path.join(OUT, name + ".chr")
     with open(path, "wb") as f:
-        f.write(b"SRCH" + struct.pack("<7I", 1, len(bone_rec), len(textures), len(materials), len(submeshes), len(pos), sum(len(x) for x in I)))
+        f.write(b"SRCH" + struct.pack("<7I", 3 if strand_chunk else 1, len(bone_rec), len(textures), len(materials), len(submeshes), len(pos), sum(len(x) for x in I)))
         for bn, par, head in bone_rec:
             f.write(struct.pack("<32si3f", bn.encode()[:31], par, *head))
         for kind, chain in textures:
@@ -1239,6 +1503,13 @@ def export(name, v):
         arr["j"] = np.concatenate(V_j); arr["w"] = np.concatenate(V_w)
         f.write(arr.tobytes())
         f.write(np.concatenate(I).astype("<u4").tobytes())
+        if strand_chunk:
+            ns, npt, groups, rec = strand_chunk
+            f.write(struct.pack("<2I", 0, 0))                    # no clips, no markers
+            f.write(struct.pack("<3I", ns, npt, len(groups)))
+            for g in groups:
+                f.write(struct.pack("<3I", *g))
+            f.write(rec.tobytes())
     print("wrote", path, os.path.getsize(path) // 1024, "KB")
 
 

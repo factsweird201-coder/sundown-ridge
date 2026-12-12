@@ -28,7 +28,7 @@ int Renderer::LoadSkinModel(const char* path) {
     if (!readOk) return -1;
     Reader rd{file.data(), file.data() + file.size()};
     ChrHeader h;
-    if (!rd.Get(h) || memcmp(h.magic, "SRCH", 4) != 0 || (h.version != 1 && h.version != 2) || h.bones == 0 || h.bones > 255 ||
+    if (!rd.Get(h) || memcmp(h.magic, "SRCH", 4) != 0 || (h.version < 1 || h.version > 3) || h.bones == 0 || h.bones > 255 ||
         h.textures > 64 || h.materials > 256 || h.submeshes > 256 || h.vertices == 0 || h.indices == 0) {
         LogWrite("chr %s: bad header", path); return -1;
     }
@@ -98,6 +98,22 @@ int Renderer::LoadSkinModel(const char* path) {
                 if (mk.bone >= 0 && mk.bone < (int)h.bones) m.markers.push_back({mk.name, mk.bone, Vec3(mk.pos[0], mk.pos[1], mk.pos[2])});
             }
         }
+    }
+    // version 3: hair strands, stored compactly (a polyline per hair) and built into camera-facing ribbons below
+    struct StrandGroup { u32 material, first, count; };
+    std::vector<StrandGroup> sGroups;
+    const u8* sData = nullptr; u32 sCount = 0, sPts = 0;
+    if (h.version >= 3 && rd.ok) {
+        u32 sh[3];
+        if (rd.Bytes(sh, sizeof sh) && sh[1] >= 2 && sh[1] <= 16 && sh[2] <= 16 && sh[0] <= 400000) {
+            sCount = sh[0]; sPts = sh[1];
+            for (u32 g = 0; g < sh[2] && rd.ok; g++) {
+                StrandGroup sg; if (!rd.Get(sg)) break;
+                if (sg.material < m.mats.size() && (u64)sg.first + sg.count <= sCount) sGroups.push_back(sg);
+            }
+            sData = rd.Skip((size_t)sCount * (sPts * 12 + 28));
+            if (!sData) { sCount = 0; sGroups.clear(); }
+        }
         if (!rd.ok) { LogWrite("chr %s: bad clip data", path); m.clips.clear(); m.markers.clear(); }
     }
     std::vector<SkinVertex> verts(h.vertices);
@@ -107,6 +123,49 @@ int Renderer::LoadSkinModel(const char* path) {
     // Blender winds counter-clockwise; the pipelines treat clockwise as front-facing
     for (size_t i = 0; i + 2 < idx.size(); i += 3) std::swap(idx[i + 1], idx[i + 2]);
     for (u32& i : idx) if (i >= h.vertices) i = 0;
+    // strands -> ribbons: two vertices per point, both on the hair's centre line; the vertex shader spreads them apart
+    // across the view. pos = point, nrm = the scalp normal scaled by 1 + a per-hair random (the shader reads it back
+    // from its length), uv = (side, root..tip), tan = (direction along the hair, half width), weights from the root.
+    if (sCount) {
+        size_t stride = sPts * 12 + 28;
+        for (const StrandGroup& sg : sGroups) {
+            u32 first = (u32)idx.size();
+            u32 use = sg.count;
+#ifdef __EMSCRIPTEN__
+            use = use * 3 / 5;   // the browser draws a lighter head of hair (hairs are in random order: any prefix is even)
+#endif
+            for (u32 s = sg.first; s < sg.first + use; s++) {
+                const u8* q = sData + s * stride;
+                const float* pt = (const float*)q;
+                float nr[3], wid, rnd; u8 jw[8];
+                memcpy(nr, q + sPts * 12, 12); memcpy(jw, q + sPts * 12 + 12, 8); memcpy(&wid, q + sPts * 12 + 20, 4); memcpy(&rnd, q + sPts * 12 + 24, 4);
+                u32 base = (u32)verts.size();
+                for (u32 k = 0; k < sPts; k++) {
+                    Vec3 P(pt[k * 3], pt[k * 3 + 1], pt[k * 3 + 2]);
+                    u32 a = k > 0 ? k - 1 : 0, b = k + 1 < sPts ? k + 1 : sPts - 1;
+                    Vec3 D = Vec3(pt[b * 3], pt[b * 3 + 1], pt[b * 3 + 2]) - Vec3(pt[a * 3], pt[a * 3 + 1], pt[a * 3 + 2]);
+                    float dl = Length(D); D = dl > 1e-7f ? D * (1.0f / dl) : Vec3(0, -1, 0);
+                    float t = (float)k / (sPts - 1);
+                    for (int side = 0; side < 2; side++) {
+                        SkinVertex v{};
+                        v.pos = P; v.nrm = Vec3(nr[0], nr[1], nr[2]) * (1.0f + Clamp(rnd, 0.0f, 0.999f));
+                        v.uv = Vec2((float)side, t); v.tan = Vec4(D.x, D.y, D.z, wid);
+                        memcpy(v.j, jw, 4); memcpy(v.w, jw + 4, 4);
+                        for (int c = 0; c < 4; c++) if (v.j[c] >= m.bones.size()) { v.j[c] = 0; v.w[c] = 0; }
+                        verts.push_back(v);
+                    }
+                }
+                for (u32 k = 0; k + 1 < sPts; k++) {
+                    u32 a = base + k * 2;
+                    idx.push_back(a); idx.push_back(a + 2); idx.push_back(a + 1);
+                    idx.push_back(a + 1); idx.push_back(a + 2); idx.push_back(a + 3);
+                }
+            }
+            m.subs.push_back({sg.material, first, (u32)idx.size() - first});
+            m.hasStrands[(m.mats[sg.material].flags >> 8) & 7] = true;
+        }
+        LogWrite("chr %s: %u hair strands, %u points each", path, sCount, sPts);
+    }
     int headBone = m.Bone("head");
     m.bmin = Vec3(1e9f); m.bmax = Vec3(-1e9f);
     float top = 0;
@@ -244,13 +303,25 @@ void Renderer::DrawSkinnedPass(int pass, int cascade) {
             float mg = 1 + (d.o.radius > 0 ? d.o.radius : 1.2f) / cascadeRadius[cascade];
             if (fabsf(c.x) > mg || fabsf(c.y) > mg) continue;
         } else if (!cam.SphereVisible(d.center, d.o.radius > 0 ? d.o.radius : 1.3f) && pass == 0) continue;
+        float camDist = Length(d.center - cam.pos);
+        bool nearStrands = pass == 0 && camDist < 14.0f;
+        // strand LOD: every hair within 2.5 m; past that a share falling with distance (hairs are stored in random
+        // order, so any prefix is an even thinning) and each drawn hair counts for more coverage (mat.y), so the
+        // head of hair stays as full while its cost falls with its size on screen
+        float strandShare = Clamp(2.5f / std::max(camDist, 0.1f), 0.1f, 1.0f);
         D3D12_INDEX_BUFFER_VIEW ibv{m.ib.va, m.ib.size, DXGI_FORMAT_R32_UINT};
         cl->IASetIndexBuffer(&ibv);
         for (const SkinSubmesh& s : m.subs) {
             const SkinMaterial& mt = m.mats[s.material];
             if (pass != 0 && mt.kind == SK_EYE) continue;
             if (pass == 1 && (mt.kind == SK_HAIR && ((mt.flags >> 8) & 0xFF) == SS_BROWS)) continue;
-            if (pass != 0 && (mt.flags & 0x30)) continue;   // hair shells: main view only
+            if (pass != 0 && (mt.flags & 0xB0)) continue;   // hair shells and strands: main view only
+            {   // strands up close; past that the shells stand in for them. The beard's hairs (slot 0) only with a full beard
+                u32 sl = (mt.flags >> 8) & 0xFF;
+                bool beardOn = d.o.tint[SS_BODY].w < -1.05f;   // stubble alone reaches -1
+                if (mt.flags & 0x80) { if (!nearStrands || (sl == SS_BODY && !beardOn)) continue; }
+                else if (nearStrands && m.hasStrands[sl & 7] && (mt.flags & 0x30) && (sl != SS_BODY || beardOn)) continue;
+            }
             if (d.o.hatOn && mt.kind == SK_HAIR && (mt.flags & 0x30)) continue;   // and none under a hat
             u32 variantBits = (mt.flags >> 16) & 7;
             if (variantBits && !(variantBits & (1u << d.o.variant))) continue;
@@ -260,12 +331,13 @@ void Renderer::DrawSkinnedPass(int pass, int cascade) {
             if (pso != current) { cl->SetPipelineState(pso); current = pso; }
             u32 slot = (mt.flags >> 8) & 0xFF;
             SkinInstance inst;
-            float flags = (float)((mt.flags & 1) | (mt.texB >= 0 ? 4 : 0) | (mt.flags & 8) | (mt.flags & 0x70));   // 0x30: shell level, 0x40: roughness in albedo alpha
-            inst.mat = Vec4((float)mt.kind, mt.rough, d.o.flash, flags);
+            float flags = (float)((mt.flags & 1) | (mt.texB >= 0 ? 4 : 0) | (mt.flags & 8) | (mt.flags & 0xF0));   // 0x30: shell level, 0x40: roughness in albedo alpha, 0x80: strands
+            inst.mat = Vec4((float)mt.kind, (mt.flags & 0x80) ? 1.0f / strandShare : mt.rough, d.o.flash, flags);
             inst.tint = slot < SS_COUNT ? d.o.tint[slot] : Vec4(1, 1, 1, 0);
-            inst.extra = Vec4((float)d.palette, slot < SS_COUNT ? d.o.fabric[slot] : 0.0f, (float)(mt.flags >> 24) / 40.0f, 0);   // y fabric, z metres per uv
+            inst.extra = Vec4((float)d.palette, slot < SS_COUNT ? d.o.fabric[slot] : 0.0f, (float)(mt.flags >> 24) / 40.0f, d.o.hatOn ? m.crown.y - 0.05f : 0.0f);   // y fabric, z metres per uv, w hat band height (strands tuck under it)
             float il = 1.0f / std::max(mt.avgLuma, mt.kind == SK_HAIR ? 0.006f : 0.04f);   // shader re-dyes as tint * texel luma (hair: down to near-black brow strands)
             if (inst.tint.w > 0) { inst.tint.x *= il; inst.tint.y *= il; inst.tint.z *= il; }   // (skin: tint is hair colour + stubble)
+            if (nearStrands && !(mt.flags & 0xB0) && slot == SS_HAIR && m.hasStrands[SS_HAIR] && mt.kind == SK_HAIR) inst.extra.w = -1;   // the cap under strands: deep under-hair
             UploadAlloc ia = g.Upload(sizeof inst, 16); memcpy(ia.cpu, &inst, sizeof inst);
             D3D12_VERTEX_BUFFER_VIEW vbv[2] = {{m.vb.va, m.vb.size, sizeof(SkinVertex)}, {ia.gpu, (UINT)sizeof inst, (UINT)sizeof inst}};
             cl->IASetVertexBuffers(0, 2, vbv);
@@ -275,7 +347,12 @@ void Renderer::DrawSkinnedPass(int pass, int cascade) {
             u32 slots[13] = {heightTex.srv, biomeTex.srv, pass == 1 ? kInvalid : shadowMap.srv, noiseTex.srv, skyLut.srv,
                              kInvalid, kInvalid, kInvalid, g.tableTail[0], g.tableTail[1], tA, tB, paletteSrv};
             cl->SetGraphicsRootDescriptorTable(2, g.BindTable(slots, 13));
-            cl->DrawIndexedInstanced(s.count, 1, s.first, 0, 0);
+            u32 drawCount = s.count;
+            if (mt.flags & 0x80) {
+                drawCount = std::max(6u, (u32)(s.count / 6 * strandShare) * 6);
+                // (instance already uploaded: the share goes in through mat.y, read by the strand vertex shader)
+            }
+            cl->DrawIndexedInstanced(drawCount, 1, s.first, 0, 0);
             stats_draws++;
         }
     }

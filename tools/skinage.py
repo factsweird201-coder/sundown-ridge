@@ -177,3 +177,34 @@ def skin_detail(F, cov, age, sun, eye_half, mu, mv, seed=11):
     m = cov[..., None]
     mult = mult * m + (1 - m)
     return mult.astype(np.float32), (height * cov).astype(np.float32), rough.astype(np.float32)
+
+
+def hand_detail(HA, mpt=0.0009, seed=21):
+    """Hands and forearms (skin atlas space). HA channels: 0 back of the hand, 1 forearm, 2 nail plate, 3 fingertip
+    gradient. Raised veins branching over the back of the hand and up the forearm (bluish under weathered skin), and
+    fingernails: a paler plate, a whiter free edge with dirt packed under it. Returns colour multiplier, height (m)."""
+    rng = np.random.default_rng(seed)
+    h, w = HA.shape[:2]
+    dors, fore, nail, tip = (HA[..., k] for k in range(4))
+    # veins: ridges of a smooth noise ~1 cm across, thinned to a couple of millimetres
+    vr = max(2, int(round(0.004 / mpt)))
+    n1 = _blur_xy(rng.random((h, w)).astype(np.float32), vr, vr)
+    n1 = (n1 - n1.mean()) / max(n1.std(), 1e-6)
+    n2 = _blur_xy(rng.random((h, w)).astype(np.float32), vr * 2, vr * 2)
+    n2 = (n2 - n2.mean()) / max(n2.std(), 1e-6)
+    ridge = np.clip(1 - np.abs(n1 + 0.35 * n2) / 0.22, 0, 1) ** 1.5
+    vm = np.clip(dors * 1.2, 0, 1) + 0.6 * np.clip(fore, 0, 1)
+    vein = _blur_xy(ridge * np.clip(vm, 0, 1), 1, 1)
+    mul = np.ones((h, w, 3), np.float32)
+    mul *= 1 - vein[..., None] * np.array([0.10, 0.07, 0.02], np.float32)          # blue-green under the skin
+    height = vein * 0.0005
+    # nails
+    nm = _blur_xy(np.clip(nail * 1.5, 0, 1), 1, 1)
+    edge = np.clip((tip - 0.8) / 0.15, 0, 1) * nm
+    plate = nm * (1 - edge)
+    mul = mul * (1 - plate[..., None]) + plate[..., None] * np.array([1.10, 1.0, 0.98], np.float32)
+    mul = mul * (1 - edge[..., None]) + edge[..., None] * np.array([1.28, 1.2, 1.1], np.float32)
+    grime = np.clip((tip - 0.93) / 0.05, 0, 1) * nm
+    mul *= 1 - grime[..., None] * np.array([0.55, 0.6, 0.65], np.float32)
+    height += plate * 0.0003 + edge * 0.0002
+    return mul, height
