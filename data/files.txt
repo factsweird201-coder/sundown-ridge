@@ -1,0 +1,8 @@
+buildings.tex 36344257
+chars/drifter.chr 7845435
+chars/elder.chr 7776392
+chars/horse.chr 6355070
+chars/outlaw.chr 7940778
+chars/rancher.chr 7553081
+chars/townsman.chr 7305416
+chars/woman.chr 6435197
