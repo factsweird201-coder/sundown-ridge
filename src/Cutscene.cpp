@@ -15,7 +15,7 @@ Vec3 Right(float yaw) { return Vec3(cosf(yaw), 0, -sinf(yaw)); }
 // ------------------------------------------------------------------ looks
 Outfit Game::EliOutfit() const {
     Outfit o;
-    o.skin = Vec3(0.36f, 0.22f, 0.15f); o.beard = true; o.stubble = 1.0f; o.hair = Vec3(0.09f, 0.06f, 0.04f);
+    o.skin = Vec3(0.36f, 0.22f, 0.15f); o.beard = true; o.stubble = 1.0f; o.hair = Vec3(0.24f, 0.14f, 0.055f);
     o.shirt = Vec3(0.30f, 0.20f, 0.13f); o.coat = Vec3(0.17f, 0.11f, 0.07f); o.collar = Vec3(0.50f, 0.42f, 0.31f);
     o.pants = Vec3(0.2f, 0.19f, 0.22f); o.hat = Vec3(0.18f, 0.13f, 0.09f); o.bandana = Vec3(0.55f, 0.12f, 0.08f);
     o.shirtType = 1; o.coatType = 2; o.pantsType = 0; o.body = 0; o.hasCoat = true; o.hasHat = true; o.hasBandana = true;

@@ -114,6 +114,7 @@ struct SkinDrawOpts {
     bool shadow = true, reflect = true;
     u32 variant = 0;                // materials tagged with variant bits draw only for their variant
     u32 hideSlots = 0;              // bit per SkinSlot to leave out (e.g. the saddle)
+    bool hatOn = false;             // under a hat the hair's shells (standing off the scalp) would poke through the crown
     Vec3 center; float radius = 0;  // culling sphere; 0 = around the pelvis bone
 };
 

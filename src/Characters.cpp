@@ -500,15 +500,15 @@ void Characters::BuildHuman(Renderer& r) {
                 float a = TAU * u / nu, rx, rz; rim(a, 1.0f, rx, rz);
                 float x = cosf(a) * rx * q, z = sinf(a) * rz * q;
                 float yRim = 0.118f - 0.012f * Sm(0.2f, 1.0f, sinf(a));
-                float y = yRim + 0.012f * (1 - q * q) - 0.03f * G(x, 0.028f) * (0.55f + 0.45f * (1 - q)) - 0.008f * Saturate(z / 0.1f) * G(x, 0.05f);
+                float y = yRim + 0.012f * (1 - q * q) - 0.011f * G(x, 0.028f) * (0.55f + 0.45f * (1 - q)) - 0.008f * Saturate(z / 0.1f) * G(x, 0.05f);
                 pts.push_back(Vec3(x * (1 - 0.04f * (1 - q)), y, z));
                 cols.push_back(Vec3(1.0f));
             }
         }
         mb.Surface(I4, nu, side + top, true, pts, cols, false, true);
-        brim(0.095f, 0.235f, 1.1f, [](float a, float t) {
+        brim(0.095f, 0.205f, 1.1f, [](float a, float t) {
             float c = fabsf(cosf(a)), sn = sinf(a);
-            return 0.042f * c * c * t * t - 0.018f * std::max(sn, 0.0f) * std::max(sn, 0.0f) * t - 0.008f * std::max(-sn, 0.0f) * t * t - 0.005f * t;
+            return 0.042f * c * c * t * t - 0.007f * std::max(sn, 0.0f) * std::max(sn, 0.0f) * t - 0.008f * std::max(-sn, 0.0f) * t * t - 0.005f * t;
         });
         H.hatCowboy = Add(r, mb, "h_hat");
     }
@@ -1602,8 +1602,10 @@ void Characters::DrawHuman(Renderer& r, const HumanPose& p, const Outfit& o, flo
     so.tint[SS_TOP] = Vec4(o.shirt, 0.85f);
     so.tint[SS_BOTTOM] = Vec4(o.pants, 0.8f);
     so.tint[SS_FEET] = Vec4(o.boots, 0.55f);
-    so.tint[SS_HAIR] = Vec4(o.hair, 0.6f);
-    so.tint[SS_BROWS] = Vec4(o.hair, 0.45f);
+    // light hair has to cover more of the dark hair texture beneath it, or blond comes out muddy brown
+    float hl = Clamp((o.hair.x * 0.3f + o.hair.y * 0.59f + o.hair.z * 0.11f - 0.07f) / 0.1f, 0.0f, 1.0f);
+    so.tint[SS_HAIR] = Vec4(o.hair, 0.6f + 0.3f * hl);
+    so.tint[SS_BROWS] = Vec4(o.hair * (1.0f - 0.25f * hl), 0.45f + 0.35f * hl);   // brows a shade darker than the hair
     so.tint[SS_COAT] = Vec4(o.coat, 0.9f);
     so.tint[SS_BODY] = Vec4(o.hair, -(Clamp(o.stubble, 0.0f, 1.0f) + (o.beard ? 1.0f : 0.0f)));   // stubble / beard from the skin map's mask
     // the coat layer (models built with tools/make_humans.py): canvas duster knee length, leather and wool a hip-length
@@ -1617,6 +1619,7 @@ void Characters::DrawHuman(Renderer& r, const HumanPose& p, const Outfit& o, flo
     }
     if (!o.hasCoat && o.hasVest) so.tint[SS_COAT] = Vec4(o.vest, 0.92f);
     else if (!o.hasCoat) so.hideSlots |= 1u << SS_COAT;
+    so.hatOn = o.hasHat;
     r.DrawSkinned(R.model, pal, so);
 
     // gear fitted to the real body
@@ -1633,8 +1636,8 @@ void Characters::DrawHuman(Renderer& r, const HumanPose& p, const Outfit& o, flo
     }
     if (o.hasHat) {
         int hm = o.hatStyle == 1 ? H.hatBowler : (o.hatStyle == 2 ? H.hatFlat : H.hatCowboy);
-        float hs = Clamp((M.headWidth + 0.02f) / 0.182f, 0.85f, 1.0f);
-        drawP(hm, S(Vec3(hs)) * RX(-0.06f) * T(M.crown + Vec3(0, -0.078f, -0.004f)) * pal[R.head], o.hat, MAT_FELT);
+        float hs = Clamp((M.headWidth + 0.032f) / 0.182f, 0.9f, 1.06f);   // sized over the hair, not the bare skull
+        drawP(hm, S(Vec3(hs)) * RX(-0.13f) * T(M.crown + Vec3(0, -0.054f, -0.012f)) * pal[R.head], o.hat, MAT_FELT);   // clears the hair's volume
     }
     if (o.hasBandana && R.neck >= 0) drawP(H.neckerchief, T(M.bones[R.neck].head) * pal[R.neck], o.bandana, MAT_CLOTH + CLOTH_COTTON);
     Mat4 handR = T(M.bones[R.hand[1]].head) * pal[R.hand[1]];

@@ -408,6 +408,16 @@ float4 SkinPS(SkinVOut i, bool front : SV_IsFrontFace) : SV_Target
     }
     float shadow = misc.w > 0.5 ? 1.0 : SunShadow(P, N);
     float3 c = ShadePBR(s, P, shadow) + extra;
+    if (kind < 1.5 && beardH <= 0)                  // skin and eyes
+    {
+        // character fill: the bounce off sunlit ground, a hat's underside and everything around keeps a face readable
+        // in shade, the way film lights one; the plain sky term alone leaves a face under a brim near black
+        float3 V = normalize(camPos.xyz - P);
+        float facing = saturate(dot(s.N, V) * 0.6 + 0.4);
+        float inShade = 1 - shadow * saturate(dot(s.N, sunDir.xyz) * 2.0 + 0.3);
+        float3 fill = (sunColor.rgb * 0.07 + Ambient(float3(0, 1, 0), 1) * 0.3) * (1 - Indoor(P) * 0.6);
+        c += s.albedo * fill * facing * inShade * s.ao;
+    }
     c = lerp(c, float3(1.2, 0.25, 0.15), i.mat.z);
     c = ApplyFog(c, P);
     return float4(c, 1);

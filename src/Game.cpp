@@ -71,7 +71,7 @@ void Game::NewGame(bool opening) {
     pl.outfit.stubble = 1.0f; pl.outfit.shirtType = 1; pl.outfit.coatType = 2; pl.outfit.pantsType = 0;
     pl.outfit.shirt = Vec3(0.30f, 0.20f, 0.13f); pl.outfit.coat = Vec3(0.17f, 0.11f, 0.07f); pl.outfit.collar = Vec3(0.50f, 0.42f, 0.31f);
     pl.outfit.body = 0;   // realistic "drifter" body
-    pl.outfit.hair = Vec3(0.09f, 0.06f, 0.04f);
+    pl.outfit.hair = Vec3(0.24f, 0.14f, 0.055f);   // dirty blond, sun-bleached
     pl.pos = g_world.spawnPoint;
     Vec3 toTown = g_world.townCenter - pl.pos;
     pl.yaw = atan2f(toTown.x, toTown.z);

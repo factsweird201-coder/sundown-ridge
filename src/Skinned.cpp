@@ -47,10 +47,19 @@ int Renderer::LoadSkinModel(const char* path) {
         size_t bytes = 0;
         for (u32 k = 0; k < mips; k++) bytes += (size_t)std::max(1u, w >> k) * std::max(1u, hh >> k) * 4;
         const u8* px = rd.Skip(bytes); if (!px) break;
-        {   // the last mip is the average colour
-            const u8* a = px + bytes - 4;
+        {   // mean luma of what shows: weighted by alpha over a small mip, so a card's (often bright) clear
+            // background doesn't make its strands read darker than they are when re-dyed
             auto lin = [](u8 c) { float f = c / 255.0f; return f <= 0.04045f ? f / 12.92f : powf((f + 0.055f) / 1.055f, 2.4f); };
-            texLuma.push_back(0.2126f * lin(a[0]) + 0.7152f * lin(a[1]) + 0.0722f * lin(a[2]));
+            size_t off = 0; u32 k = 0;
+            while (k + 1 < mips && std::max(w >> k, hh >> k) > 32) { off += (size_t)std::max(1u, w >> k) * std::max(1u, hh >> k) * 4; k++; }
+            u32 mw = std::max(1u, w >> k), mh = std::max(1u, hh >> k);
+            double sl = 0, sa = 0;
+            for (u32 t = 0; t < mw * mh; t++) {
+                const u8* q = px + off + t * 4;
+                double al = kind == 0 ? q[3] / 255.0 : 1.0;
+                sl += al * (0.2126f * lin(q[0]) + 0.7152f * lin(q[1]) + 0.0722f * lin(q[2])); sa += al;
+            }
+            texLuma.push_back(sa > 1e-6 ? (float)(sl / sa) : 0.5f);
         }
         m.tex.push_back(g_gfx.CreateTexture2D(w, hh, kind == 0 ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM, px, w * 4, 4, mips));
     }
@@ -242,6 +251,7 @@ void Renderer::DrawSkinnedPass(int pass, int cascade) {
             if (pass != 0 && mt.kind == SK_EYE) continue;
             if (pass == 1 && (mt.kind == SK_HAIR && ((mt.flags >> 8) & 0xFF) == SS_BROWS)) continue;
             if (pass != 0 && (mt.flags & 0x30)) continue;   // hair shells: main view only
+            if (d.o.hatOn && mt.kind == SK_HAIR && (mt.flags & 0x30)) continue;   // and none under a hat
             u32 variantBits = (mt.flags >> 16) & 7;
             if (variantBits && !(variantBits & (1u << d.o.variant))) continue;
             if (d.o.hideSlots & (1u << ((mt.flags >> 8) & 0xFF))) continue;
@@ -254,7 +264,7 @@ void Renderer::DrawSkinnedPass(int pass, int cascade) {
             inst.mat = Vec4((float)mt.kind, mt.rough, d.o.flash, flags);
             inst.tint = slot < SS_COUNT ? d.o.tint[slot] : Vec4(1, 1, 1, 0);
             inst.extra = Vec4((float)d.palette, slot < SS_COUNT ? d.o.fabric[slot] : 0.0f, (float)(mt.flags >> 24) / 40.0f, 0);   // y fabric, z metres per uv
-            float il = 1.0f / std::max(mt.avgLuma, 0.04f);   // shader re-dyes as tint * texel luma
+            float il = 1.0f / std::max(mt.avgLuma, mt.kind == SK_HAIR ? 0.006f : 0.04f);   // shader re-dyes as tint * texel luma (hair: down to near-black brow strands)
             if (inst.tint.w > 0) { inst.tint.x *= il; inst.tint.y *= il; inst.tint.z *= il; }   // (skin: tint is hair colour + stubble)
             UploadAlloc ia = g.Upload(sizeof inst, 16); memcpy(ia.cpu, &inst, sizeof inst);
             D3D12_VERTEX_BUFFER_VIEW vbv[2] = {{m.vb.va, m.vb.size, sizeof(SkinVertex)}, {ia.gpu, (UINT)sizeof inst, (UINT)sizeof inst}};
