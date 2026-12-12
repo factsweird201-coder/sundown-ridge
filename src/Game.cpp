@@ -114,6 +114,8 @@ void Game::ApplyQuality(int q) {
     case 2: s.renderScale = 1.0f; s.shadowQuality = 2; s.shadowDistance = 260; s.grassDensity = 2; s.reflections = true; s.godRays = true; s.ao = true; s.treeDistance = 1400; break;
     default: s.renderScale = 1.0f; s.shadowQuality = 2; s.shadowDistance = 360; s.grassDensity = 3; s.reflections = true; s.godRays = true; s.ao = true; s.treeDistance = 2000; break;
     }
+    static const float kHair[4] = {0.3f, 0.6f, 1.0f, 1.0f};
+    s.hairDetail = kHair[q < 0 ? 0 : (q > 3 ? 3 : q)];
     g_renderer.OnResize();
 }
 
@@ -134,6 +136,7 @@ static void ApplyUrlSettings(GfxSettings& s) {
         else if (k == "reflections") s.reflections = v != 0;
         else if (k == "scale") s.renderScale = Clamp(v, 0.5f, 1.0f);
         else if (k == "grass") s.grassDensity = (int)v;
+        else if (k == "hair") s.hairDetail = Clamp(v, 0.15f, 1.0f);
     }
 }
 #endif
@@ -156,6 +159,7 @@ void Game::LoadSettings() {
         else if (k == "shadows") s.shadowQuality = (int)v;
         else if (k == "shadowDistance") s.shadowDistance = v;
         else if (k == "grass") s.grassDensity = (int)v;
+        else if (k == "hair") s.hairDetail = Clamp(v, 0.15f, 1.0f);
         else if (k == "reflections") s.reflections = v != 0;
         else if (k == "godRays") s.godRays = v != 0;
         else if (k == "bloom") s.bloom = v != 0;
@@ -211,7 +215,7 @@ bool Game::SaveGame() {
     for (size_t i = 0; i < bounties.size(); i++) fprintf(f, "bounty %zu %d\n", i, bounties[i].status);
     fprintf(f, "active %d\n", activeBounty);
     fprintf(f, "waypoint %d %.1f %.1f\n", hasWaypoint, waypoint.x, waypoint.z);
-    fprintf(f, "story2 %d %d %d %d\n", chapter, stage, storyPelts, storyFlags);
+    fprintf(f, "story3 %d %d %d %d\n", chapter, stage, storyPelts, storyFlags);
     fprintf(f, "law %d\n", lawBounty);
     fclose(f);
     PersistFile("save.txt");
@@ -257,7 +261,11 @@ bool Game::LoadGame() {
             if (sscanf(rest, "%d %d", &i, &s) == 2 && i >= 0 && i < (int)bounties.size()) bounties[i].status = s;
         } else if (k == "active") sscanf(rest, "%d", &activeBounty);
         else if (k == "waypoint") { int h; sscanf(rest, "%d %f %f", &h, &waypoint.x, &waypoint.z); hasWaypoint = h; }
-        else if (k == "story2") sscanf(rest, "%d %d %d %d", &chapter, &stage, &storyPelts, &storyFlags);
+        else if (k == "story3") sscanf(rest, "%d %d %d %d", &chapter, &stage, &storyPelts, &storyFlags);
+        else if (k == "story2") {   // before The Express Box and Ruthie: Spring Thaw and the end move up two
+            sscanf(rest, "%d %d %d %d", &chapter, &stage, &storyPelts, &storyFlags);
+            if (chapter >= 8) chapter += 2;
+        }
         else if (k == "story") {   // a save from before the Sawtooth prologue: chapters move up one, and the end is 9
             sscanf(rest, "%d %d %d", &chapter, &stage, &storyPelts);
             if (chapter >= 7) chapter = kFinalChapter; else if (chapter >= 1) chapter++;

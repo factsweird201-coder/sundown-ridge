@@ -404,7 +404,7 @@ static void Tour(float t, float prevT) {
     if (at(259.5f)) shot("dry creek: railroad monologue");
     if (at(260)) { G.SkipCutscene(); }
     if (at(261)) { G.dialogT = 0; G.npcs.erase(std::remove_if(G.npcs.begin(), G.npcs.end(), [](const Npc& n) { return n.camp >= 0; }), G.npcs.end());
-                   G.StoryChapter(8); G.cardT = -1; G.StoryEnsureNpcs();
+                   G.StoryChapter(10); G.cardT = -1; G.StoryEnsureNpcs();
                    int m = G.FindStoryNpc(ST_MOSE);
                    if (m >= 0) { Vec3 mp = G.npcs[m].pose.pos, f = YawToDir(g_world.tannerYaw + PI); place(mp + f * 12 + Vec3(0, 0, 0), atan2f(-f.x, -f.z), true); } }
     if (at(264)) shot("ending: the thaw");
@@ -423,6 +423,26 @@ static void Tour(float t, float prevT) {
                    LOG("TOUR respawn: died %.0f m from the camp, came to %.0f m from the camp and %.0f m from where he fell",
                        DistanceXZ(s_died, s_camp), DistanceXZ(G.pl.pos, s_camp), DistanceXZ(G.pl.pos, s_died)); }
     if (at(279)) shot("respawn near where you fell");
+    // the two middle chapters: Hattie Bloom in Copper Gulch, Ruth Pratt in Elk Pass
+    auto meet = [&](int id) {
+        int k = G.FindStoryNpc(id);
+        if (k < 0) return;
+        Npc& n = G.npcs[k];
+        Vec3 f = YawToDir(n.pose.yaw), pp = n.pose.pos + f * 2.0f;
+        place(pp, n.pose.yaw + PI, false);
+        G.camPitch = 0.0f;
+        G.StoryTalk(k);
+    };
+    if (at(280)) { G.state = GS_PLAY; G.screen = SCR_NONE; G.dialogT = 0; G.StoryChapter(8); G.cardT = -1; G.env.timeOfDay = 13.0f; G.StoryEnsureNpcs(); meet(ST_HATTIE); }
+    if (at(282)) shot("express box: Hattie Bloom");
+    if (at(282.5f)) { G.dialogIdx = 5; G.dialogT = 0.001f; }
+    if (at(284)) shot("express box: Buzzard Rock");
+    if (at(285)) { G.dialogT = 0; G.StoryChapter(9); G.cardT = -1; G.env.timeOfDay = 18.2f; G.StoryEnsureNpcs(); meet(ST_RUTH); }
+    if (at(287)) shot("ruthie: Ruth Pratt");
+    if (at(287.5f)) { G.dialogIdx = 4; G.dialogT = 0.001f; }
+    if (at(289)) shot("ruthie: the watch");
+    if (at(290)) { G.dialogIdx = G.dialog.size(); G.dialogT = 0.001f; }
+    if (at(292)) shot("spring thaw card");
 }
 
 // Model viewer for testing (--models): poses people and animals in the main street
@@ -788,7 +808,7 @@ static bool RunFrame() {
         }
         if (jumpAt > 5 && prev < 5 && autoT >= 5) { autoT = jumpAt - 1.0f; prev = autoT - 0.01f; }
         Tour(autoT, prev);
-        if (autoT > 280) return false;
+        if (autoT > 294) return false;
     }
     if (s_towns) {
         float prev = autoT;
@@ -823,26 +843,43 @@ static bool RunFrame() {
     g_platform.EndFrame();
     if (tour) { auto& in = g_platform.in; in.key['E'] = in.key['W'] = in.key[VK_SHIFT] = in.key['M'] = in.key[VK_ESCAPE] = in.key['Q'] = in.key['G'] = in.key['X'] = in.key['Z'] = in.key['B'] = false; in.mouse[0] = in.mouse[1] = false; }
 
-#ifdef __EMSCRIPTEN__
-    // dynamic resolution: laptops range from integrated GPUs to gaming cards, so trade internal
-    // resolution for a steady frame rate. Judged over 2 s windows with hysteresis so it settles.
+    // keeping the frame rate: laptops and desktops range from integrated GPUs to gaming cards. Judged over 2 s
+    // windows with hysteresis so it settles. Strand hair goes first (natively too: it is the costliest thing on
+    // screen up close and thinning it barely shows); in the browser the internal resolution follows. On the way
+    // back up the resolution recovers before the hair.
     if (!tour && !models) {
         static float winT = 0; static int winN = 0; static bool winBad = false;
         winT += dt; winN++;
         if (dt >= 0.099f) winBad = true;   // hidden tab / hitch: don't judge this window
         if (winT > 2.0f) {
             float fps = winN / winT;
+            float& ha = g_renderer.hairAuto;
+            float nha = ha;
+#ifdef __EMSCRIPTEN__
             float& ds = g_renderer.dynScale;
             float nds = ds;
+#else
+            float ds = 1.0f, nds = 1.0f;
+#endif
             if (!winBad && g_game.state == GS_PLAY) {
-                if (fps < 42 && ds > 0.62f) nds = std::max(0.6f, ds - (fps < 30 ? 0.12f : 0.06f));
-                else if (fps > 57 && ds < 1.0f) nds = std::min(1.0f, ds + 0.05f);
+                if (fps < 42) {
+                    if (ha > 0.4f) nha = std::max(0.35f, ha - (fps < 30 ? 0.3f : 0.15f));
+                    else if (ds > 0.62f) nds = std::max(0.6f, ds - (fps < 30 ? 0.12f : 0.06f));
+                    else if (ha > 0.16f) nha = std::max(0.15f, ha - 0.1f);
+                } else if (fps > 57) {
+                    if (ds < 1.0f) nds = std::min(1.0f, ds + 0.05f);
+                    else if (ha < 1.0f) nha = std::min(1.0f, ha + 0.1f);
+                }
             }
+            if (nha != ha) { ha = nha; LOG("hair detail %.2f (%.0f fps)", ha, fps); }
+#ifdef __EMSCRIPTEN__
             if (nds != ds) { ds = nds; g_renderer.OnResize(); LOG("dynamic resolution %.2f (%.0f fps)", ds, fps); }
+#else
+            (void)ds; (void)nds;
+#endif
             winT = 0; winN = 0; winBad = false;
         }
     }
-#endif
     s_fpsTimer += dt; s_fpsFrames++;
     if (s_fpsTimer > 10) {
         LOG("fps %.1f  instances %d  draws %d  npcs %zu  animals %zu  particles %zu", s_fpsFrames / s_fpsTimer, g_renderer.stats_instances,

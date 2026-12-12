@@ -1,15 +1,17 @@
-// Sundown Ridge main story: eight chapters, from a blizzard on the Sawtooth Pass down to Harlow's Rest
-// and back up the mountain in the spring. Told through cutscenes (Cutscene.cpp) and conversations,
+// Sundown Ridge main story: ten chapters, from a blizzard on the Sawtooth Pass down to Harlow's Rest,
+// after the stolen Express silver to Copper Gulch, to Hollis's widow at Elk Pass, and back up the mountain
+// in the spring. Told through cutscenes (Cutscene.cpp) and conversations,
 // on top of the open-world systems (camps, bounties, hunting, vistas).
 #include "Game.h"
 
 namespace {
 const char* kPlayerName = "Eli Calder";
 enum StoryCamp { CAMP_RAIDERS = -3, CAMP_STORY = -4 };
-enum StoryFlag { F_WRECK = 1, F_DEN_CUT = 2, F_REED_CUT = 4, F_WOLVES = 8, F_VANE_LINE = 16 };
-const char* kRoman[] = {"", "I", "II", "III", "IV", "V", "VI", "VII", "VIII"};
+enum StoryFlag { F_WRECK = 1, F_DEN_CUT = 2, F_REED_CUT = 4, F_WOLVES = 8, F_VANE_LINE = 16, F_HAINES_LINE = 32 };
+constexpr int kHainesCamp = 2;   // Buzzard Rock, out past Copper Gulch
+const char* kRoman[] = {"", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"};
 const char* kTitles[] = {"", "Whiteout", "A Stranger in Harlow's Rest", "Smoke at Calloway Farm", "The Gunsmith's Bargain", "Rattler's Den",
-                         "Fires on the Horizon", "Sundown at Dry Creek", "Spring Thaw"};
+                         "Fires on the Horizon", "Sundown at Dry Creek", "The Express Box", "Ruthie", "Spring Thaw"};
 DialogLine L(const char* who, const char* text) { DialogLine d; d.speaker = who; d.text = text; d.player = false; return d; }
 DialogLine P(const char* text) { DialogLine d; d.speaker = kPlayerName; d.text = text; d.player = true; return d; }
 Vec3 MoseOutside() {
@@ -18,6 +20,18 @@ Vec3 MoseOutside() {
     p.y = g_world.Height(p.x, p.z);
     return p;
 }
+// Hattie Bloom on the boardwalk outside the assay office in Copper Gulch; Ruth Pratt at her gate in Elk Pass
+Vec3 TownSpot(int t, float along, float side) {
+    if (t >= (int)g_world.towns.size()) t = 0;
+    return g_world.TownAt(t, along, side);
+}
+float FaceStreet(int t, float along, const Vec3& at) {
+    if (t >= (int)g_world.towns.size()) t = 0;
+    Vec3 st = g_world.TownAt(t, along, 0);
+    return atan2f(st.x - at.x, st.z - at.z);
+}
+Vec3 HattieSpot() { return TownSpot(2, -34, 10.4f); }
+Vec3 RuthSpot() { return TownSpot(1, 22, -10.4f); }
 Vec3 MuleSpot() {
     const Vec3 front = YawToDir(g_world.tannerYaw + PI), side(cosf(g_world.tannerYaw), 0, -sinf(g_world.tannerYaw));
     Vec3 p = g_world.tannerCabin - side * 5.6f + front * 1.4f;
@@ -91,7 +105,17 @@ void Game::StoryChapter(int c) {
         }
         break;
     }
-    case 8:
+    case 8:   // after the Express silver: Cutter Haines and the last of Vane's crew hold Buzzard Rock
+        if ((int)camps.size() > kHainesCamp) {
+            npcs.erase(std::remove_if(npcs.begin(), npcs.end(), [](const Npc& n) { return n.camp == kHainesCamp; }), npcs.end());
+            camps[kHainesCamp].cleared = false; camps[kHainesCamp].spawned = false; camps[kHainesCamp].respawnAt = 0;
+        }
+        storyFlags &= ~F_HAINES_LINE;
+        break;
+    case 9:
+        Notify("Hollis's watch", "Still ticking. Elk Pass is at the foot of the high road, north of Harlow's Rest.", 7);
+        break;
+    case 10:
         Notify("Spring", "The snow is going off the high country. Somebody up on the Sawtooth is owed a visit.", 7);
         break;
     case kFinalChapter:
@@ -148,7 +172,15 @@ void Game::StoryRefresh() {
         if (stage == 0) { objective = "Bring Tobias Reed to justice at Dry Creek Camp"; objectivePos = camps.size() > 4 ? g_world.places[camps[4].place].pos : g_world.townCenter; }
         else { objective = "Return to Sheriff Cole"; objectivePos = npcPos(ST_SHERIFF, TownPoint(-60, -5.8f)); }
         break;
-    case 8: objective = "Ride up the high road to Tanner's Cabin"; objectivePos = npcPos(ST_MOSE, MoseOutside()); break;
+    case 8: {
+        Vec3 rock = (int)camps.size() > kHainesCamp ? g_world.places[camps[kHainesCamp].place].pos : g_world.townCenter;
+        if (stage == 0) { objective = "Find Hattie Bloom, the assayer in Copper Gulch"; objectivePos = npcPos(ST_HATTIE, HattieSpot()); }
+        else if (stage == 1) { objective = "Take the Express silver back from Cutter Haines at Buzzard Rock"; objectivePos = rock; }
+        else { objective = "Search Buzzard Rock for the strongbox"; objectivePos = rock; }
+        break;
+    }
+    case 9: objective = "Take Hollis's watch to Ruth Pratt in Elk Pass"; objectivePos = npcPos(ST_RUTH, RuthSpot()); break;
+    case 10: objective = "Ride up the high road to Tanner's Cabin"; objectivePos = npcPos(ST_MOSE, MoseOutside()); break;
     default: objective.clear(); break;
     }
     if (hasObjective) SetWaypoint(objectivePos);
@@ -254,8 +286,24 @@ void Game::StoryEnsureNpcs() {
         Vec3 at = PlacePos(fi) + Vec3(5, 0, 4);
         g_world.Collide(at, 0.5f);
         Outfit o = RandomOutfit(r, ROLE_TOWN);
-        o.body = 1; o.beard = false; o.stubble = 0; o.hasCoat = true; o.coat = Vec3(0.30f, 0.12f, 0.10f); o.hasHat = false; o.hair = Vec3(0.30f, 0.17f, 0.08f);
+        o.body = 5; o.beard = false; o.stubble = 0; o.hasCoat = true; o.coat = Vec3(0.30f, 0.12f, 0.10f); o.hasHat = false; o.hair = Vec3(0.30f, 0.17f, 0.08f);
         spawn(ST_MARTHA, "Martha Calloway", at, 0, stage < 2, ROLE_TOWN, o);
+    }
+    if (chapter == 8 && FindStoryNpc(ST_HATTIE) < 0 && g_world.towns.size() > 2) {
+        Outfit o = RandomOutfit(r, ROLE_TOWN);
+        o.body = 5; o.beard = false; o.stubble = 0; o.hasCoat = true; o.coat = Vec3(0.16f, 0.18f, 0.24f); o.hasHat = false;
+        o.hair = Vec3(0.12f, 0.08f, 0.05f); o.shirt = Vec3(0.78f, 0.74f, 0.66f);
+        Vec3 at = HattieSpot();
+        g_world.Collide(at, 0.5f);
+        spawn(ST_HATTIE, "Hattie Bloom", at, FaceStreet(2, -34, at), false, ROLE_TOWN, o);
+    }
+    if (chapter == 9 && FindStoryNpc(ST_RUTH) < 0 && g_world.towns.size() > 1) {
+        Outfit o = RandomOutfit(r, ROLE_TOWN);
+        o.body = 5; o.beard = false; o.stubble = 0; o.hasCoat = true; o.coat = Vec3(0.10f, 0.09f, 0.09f); o.hasHat = false;
+        o.hair = Vec3(0.62f, 0.60f, 0.57f); o.shirt = Vec3(0.30f, 0.27f, 0.30f);
+        Vec3 at = RuthSpot();
+        g_world.Collide(at, 0.5f);
+        spawn(ST_RUTH, "Ruth Pratt", at, FaceStreet(1, 22, at), false, ROLE_TOWN, o);
     }
     if (chapter == 5 && FindStoryNpc(ST_ORTEGA) < 0 && !camps.empty()) {
         Vec3 at = g_world.places[camps[0].place].pos + Vec3(-6, 0, 3);
@@ -294,6 +342,8 @@ bool Game::StoryCanTalk(const Npc& n) const {
     case ST_MARTHA: return chapter == 3 && stage == 2;
     case ST_GUS: return chapter == 4 && (stage == 0 || stage == 2);
     case ST_ORTEGA: return chapter == 5 && stage == 1;
+    case ST_HATTIE: return chapter == 8 && stage == 0;
+    case ST_RUTH: return chapter == 9 && stage == 0;
     default: return false;
     }
 }
@@ -313,6 +363,8 @@ void Game::StoryTalk(int i) {
     const char* gus = "Gus Whitaker";
     const char* ortega = "Deputy Ortega";
     const char* mose = "Mose Tanner";
+    const char* hattie = "Hattie Bloom";
+    const char* ruth = "Ruth Pratt";
     if (n.story == ST_MOSE && chapter == 1 && stage == 1) {
         StartDialog({L(mose, "Sun's up, and so are you. Coffee's on. It's mostly chicory, but it's hot."),
                      P("How long was I out?"),
@@ -352,9 +404,12 @@ void Game::StoryTalk(int i) {
         StartDialog({L(cole, "Ortega made it back. Said you rode into Dry Creek alone, like a damned fool."),
                      P("Reed won't be buying any more land."),
                      L(cole, "No. No, he won't. The reward's yours, and the town's put a hundred on top. Harlow's Rest owes you, Calder."),
+                     L(cole, "Found this in Reed's coat. A bill of sale, signed Cutter Haines. One Territorial Express strongbox, contents as found."),
+                     P("That's my box. Off my coach."),
+                     L(cole, "Haines rode for Vane. Last I heard he was down in Copper Gulch, trying to sell stamped silver to an assayer who wouldn't touch it. Hattie Bloom. Sharp as a tack and twice as honest."),
                      L(cole, "I said I don't pin stars on men with revenge in their eyes. Turns out I was wrong about which kind you are. It's yours, if you want it."),
-                     P("Give it to Ortega. I owe a debt up the mountain."),
-                     L(cole, "Then ride careful. And come on back when the board fills up again.")},
+                     P("Give it to Ortega. I've a box to fetch, and a debt up the mountain."),
+                     L(cole, "Then ride careful. Copper Gulch is south, past the Den. And come on back when the board fills up again.")},
                     i, 60);
     } else if (n.story == ST_MARTHA) {
         StartDialog({L(martha, "Stop right there! ...Oh. You're not one of them. Lucky for you. I'm out of shells."),
@@ -379,6 +434,26 @@ void Game::StoryTalk(int i) {
                      L(gus, "Keep Constance. She likes you, I can tell. She never liked me."),
                      L(gus, "And Calder, Vane holds the high rocks at the Den. Take the high ground and don't let 'em get around you.")},
                     i, 31);
+    } else if (n.story == ST_HATTIE) {
+        StartDialog({L(hattie, "If you're selling, I'm not buying. If you're buying, I'm not selling. If you're a friend of Cutter Haines, the door's behind you."),
+                     P("Eli Calder, Territorial Express. Haines took that silver off my coach."),
+                     L(hattie, "Then you're the first honest thing to walk in here all week. He came by Tuesday with bars still wearing the Express stamp. Wanted them melted down, no questions."),
+                     L(hattie, "I asked a great many questions. He didn't care for that. Put a bullet through my good scale on his way out."),
+                     P("Where did he go?"),
+                     L(hattie, "Buzzard Rock, northeast of here. Him and what's left of Vane's crew, waiting on a railroad buyer who isn't coming, on account of Mr. Reed being dead."),
+                     L(hattie, "Haines rides a grey and shoots left-handed. Keep to his right. And bring that box back with the stamp still on it.")},
+                    i, 80);
+    } else if (n.story == ST_RUTH) {
+        StartDialog({L(ruth, "You'll be the Express man. Calder. Hollis wrote about you. Said you were the only guard who never once complained about his singing."),
+                     P("Mrs. Pratt. I'm sorry. I should have come before now."),
+                     L(ruth, "You came. That's more than the company managed. They sent a letter. Two lines, and they spelled his name wrong."),
+                     P("This was his. They took it off him up on the pass. I got it back."),
+                     L(ruth, "Oh... it's still running. He wound it every night. Said a man who lets his watch run down has given up on tomorrow."),
+                     L(ruth, "Keep it wound for him, would you? I'd sooner it went on riding than sat in a drawer with me."),
+                     P("I will. And the Express will pay you his wages through the spring. I'll see that they do."),
+                     L(ruth, "Thirty years he gave them. I'll take their money and I won't thank them for it. But I'll thank you, Eli Calder."),
+                     L(ruth, "Now go and see whoever it is up that mountain you keep looking at. The snow's going off. Hollis always said spring was for paying debts.")},
+                    i, 90);
     } else if (n.story == ST_ORTEGA) {
         StartDialog({L(ortega, "About time. I was starting to think I'd have to rescue myself. Again."),
                      P("Eli Calder. Sheriff Cole sent me. Hold still."),
@@ -434,6 +509,9 @@ void Game::StoryEvent(int id) {
     }
     case 50: StoryChapter(7); break;
     case 60: pl.money += 100; g_audio.Play(SFX_CASH, 0.8f); StoryChapter(8); break;
+    case 80: stage = 1; StoryRefresh(); Notify("Buzzard Rock", "Cutter Haines and the last of Vane's crew. Expect rifles.", 5); break;
+    case 81: StoryChapter(9); break;
+    case 90: g_audio.Play(SFX_CHIME, 0.5f, 0.7f); StoryChapter(10); break;
     case 70: {
         int m = FindStoryNpc(ST_MOSE);
         if (m >= 0) npcs[m].scripted = false;
@@ -448,7 +526,7 @@ void Game::StoryEvent(int id) {
 // ------------------------------------------------------------------ per-frame
 void Game::StoryUpdate(float dt, float realDt) {
     if (cardT >= 0) { cardT += realDt; if (cardT > (chapter == kFinalChapter ? 9.0f : 7.0f)) cardT = -1; }
-    g_world.snowLift = chapter >= 8 ? 520.0f : 0.0f;   // spring thaw on the high country
+    g_world.snowLift = chapter >= 10 ? 520.0f : 0.0f;   // spring thaw on the high country
     storyTimer -= realDt;
     if (storyTimer <= 0) { storyTimer = 1.0f; if (chapter >= 1) StoryEnsureNpcs(); }
     UpdateCutscene(dt, realDt);
@@ -612,6 +690,42 @@ void Game::StoryUpdate(float dt, float realDt) {
         }
         break;
     case 8: {
+        if ((int)camps.size() <= kHainesCamp) break;
+        Camp& c = camps[kHainesCamp];
+        Vec3 rock = g_world.places[c.place].pos;
+        if (stage == 1) {
+            // one of the crew is Haines: the camp spawns plain outlaws, so promote the first one once it is up
+            if (c.spawned && !c.cleared) {
+                bool have = false;
+                for (auto& n : npcs) if (n.camp == kHainesCamp && n.name == "Cutter Haines") have = true;
+                if (!have)
+                    for (auto& n : npcs)
+                        if (n.camp == kHainesCamp && n.state != NS_DEAD && !n.sitting && n.role == ROLE_OUTLAW) {
+                            n.role = ROLE_LEADER; n.name = "Cutter Haines"; n.hp = n.maxHp = 230; n.accuracy = 0.5f;
+                            n.pose.weapon = 2; n.ammo = 8; n.outfit.hasCoat = true; n.outfit.coat = Vec3(0.24f, 0.24f, 0.25f);
+                            n.outfit.hasBandana = false; n.outfit.beard = true;
+                            break;
+                        }
+                for (auto& n : npcs)
+                    if (n.camp == kHainesCamp && n.name == "Cutter Haines" && n.state != NS_DEAD && !(storyFlags & F_HAINES_LINE) && DistanceXZ(p, n.pose.pos) < 60) {
+                        storyFlags |= F_HAINES_LINE;
+                        n.say = "That's the Express man! We left you for dead in the snow!"; n.sayT = 4.5f;
+                    }
+            }
+            if (c.cleared) {
+                stage = 2; StoryRefresh();
+                Notify("Buzzard Rock is quiet", "The strongbox has to be here somewhere.", 5);
+            }
+        } else if (stage == 2 && DistanceXZ(p, rock) < 8) {
+            StartDialog({P("There you are. Express stamp, lock shot off... and the silver's still in it. Every bar."),
+                         P("And this. Hollis's watch. They took it off him in the snow."),
+                         P("\"To H., for thirty years. Your Ruthie.\" ...He said she'd have the stew on in Elk Pass.")},
+                        -1, 81);
+        }
+        break;
+    }
+    case 9: break;
+    case 10: {
         int m = FindStoryNpc(ST_MOSE);
         if (m >= 0 && DistanceXZ(p, npcs[m].pose.pos) < 16) CutEnding();
         break;

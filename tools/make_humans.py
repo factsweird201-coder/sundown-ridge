@@ -60,6 +60,11 @@ VARIANTS = {
                    hair="short02.mhclo", brows="eyebrow002.mhclo", eyes="brownlight",
                    strands=dict(count=40000, top_len=(0.05, 0.075)), gear=("braces", "spurs"),
                    clothes=["elvs_male_shirt_untucked_bd1.mhclo", "punkduck_male_classic_jeans.mhclo", "punkduck_medieval_boots.mhclo"]),
+    # the frontier's women (Martha Calloway, Hattie Bloom, Ruth Pratt): braided hair worn as cards (no strands, so the
+    # braid stays up close), a high-necked blouse under the long coat, riding trousers and half-boots
+    "woman": dict(skin="middleage_caucasian_female.mhmat", gender=0.0, age=44, muscle=0.42, weight=0.5, height=0.42,
+                  race=(0.0, 1.0, 0.0), hair="braid01.mhclo", brows="eyebrow011.mhclo", eyes="brown", gear=(),
+                  clothes=["punkduck_lace_up_blouse.mhclo", "mindfront_female_trousers_1.mhclo", "punkduck_female_half-boots.mhclo"]),
 }
 
 # Weathered frontier faces: a shared set of MakeHuman targets (square jaw, high cheekbones over lean cheeks, a low heavy brow,
@@ -80,6 +85,7 @@ FACES = {
     "elder": (0.85, {"l-eye-bag-incr": 0.65, "r-eye-bag-incr": 0.65, "mouth-angles-down": 0.4, "nose-scale-vert-incr": 0.35,
                      "head-age-incr": 0.6, "l-cheek-volume-decr": 0.65, "r-cheek-volume-decr": 0.65}),
     "rancher": (1.0, {"chin-width-incr": 0.45, "neck-scale-horiz-incr": 0.4, "nose-width2-incr": 0.3}),
+    "woman": (0.25, {"mouth-laugh-lines-out": 0.3, "l-eye-bag-incr": 0.2, "r-eye-bag-incr": 0.2}),
     "outlaw": (1.15, {"nose-hump-incr": 0.6, "nose-trans-in": 0.15, "chin-cleft-incr": 0.4, "eyebrows-angle-down": 0.45,
                       "l-eye-height2-decr": 0.4, "r-eye-height2-decr": 0.4}),
 }
@@ -123,7 +129,7 @@ def build(v, name=""):
     info = HumanService._create_default_human_info_dict()
     info["targets"] = face_targets(name)
     af, ca, asn = v["race"]
-    info["phenotype"].update(gender=1.0, age=age(v["age"]), muscle=v["muscle"], weight=v["weight"], height=v["height"],
+    info["phenotype"].update(gender=v.get("gender", 1.0), age=age(v["age"]), muscle=v["muscle"], weight=v["weight"], height=v["height"],
                              proportions=0.62, race={"african": af, "caucasian": ca, "asian": asn})
     info["rig"] = "game_engine"
     info["eyes"] = "high-poly.mhclo"
@@ -405,7 +411,7 @@ def garment_type(o, kind, slot):
         return "jeans"
     if "trouser" in n or "pant" in n:
         return "trousers"
-    if "shirt" in n:
+    if "shirt" in n or "blouse" in n:
         return "shirt"
     return None
 

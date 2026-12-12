@@ -1061,7 +1061,7 @@ void Characters::LoadHorse(Renderer& r) {
 
 void Characters::LoadSkinnedBodies(Renderer& r) {
     LoadHorse(r);
-    static const char* names[kBodies] = {"drifter", "townsman", "elder", "rancher", "outlaw"};
+    static const char* names[kBodies] = {"drifter", "townsman", "elder", "rancher", "outlaw", "woman"};
     for (int i = 0; i < kBodies; i++) {
         char path[128];
         snprintf(path, sizeof path, "data/chars/%s.chr", names[i]);

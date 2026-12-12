@@ -93,10 +93,10 @@ struct DialogLine { std::string speaker, text; bool player = false; float dur = 
 struct MenuItem { std::string label, detail; int price = 0; bool enabled = true; int id = 0; };
 
 // people and animals of the main story (Story.cpp, Cutscene.cpp): Npc::story ids and Animal::herd tags
-enum StoryCast { ST_SHERIFF = 1, ST_MARTHA = 2, ST_ORTEGA = 3, ST_GUS = 6, ST_MOSE = 7,
+enum StoryCast { ST_SHERIFF = 1, ST_MARTHA = 2, ST_ORTEGA = 3, ST_GUS = 6, ST_MOSE = 7, ST_HATTIE = 8, ST_RUTH = 9,
                  ACT_ELI = 101, ACT_HOLLIS, ACT_VANE, ACT_GANG1, ACT_GANG2, ACT_GANG3, ACT_MOSE, ACT_REED };
 enum StoryAnimal { TAG_DUCHESS = -77, TAG_COACH0 = -78, TAG_COACH1 = -79, TAG_DEADHORSE = -80, TAG_PROLOGUE_WOLF = 777 };
-constexpr int kFinalChapter = 9;   // 1 Whiteout .. 8 Spring Thaw, 9 = the end
+constexpr int kFinalChapter = 11;  // 1 Whiteout .. 10 Spring Thaw, 11 = the end
 
 // One shot of a cutscene (Cutscene.cpp): a camera move, an optional line, and what the actors do
 struct CutShot {
@@ -350,7 +350,7 @@ public:
     void CutEnding();
 
     // ---------------------------------------------------------------- story.cpp
-    int chapter = 0, stage = 0;            // main story progress (0 = not started, 9 = finished)
+    int chapter = 0, stage = 0;            // main story progress (0 = not started, kFinalChapter = finished)
     int storyFlags = 0;                    // one-off story beats already seen (Story.cpp)
     std::string objective; Vec3 objectivePos; bool hasObjective = false;
     std::vector<DialogLine> dialog; size_t dialogIdx = 0; float dialogT = 0; int talkTarget = -1, talkStory = 0, dialogEvent = 0;

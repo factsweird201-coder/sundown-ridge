@@ -65,7 +65,7 @@ enum Species { SP_HORSE, SP_DEER, SP_BISON, SP_WOLF, SP_ELK };
 
 class Characters {
 public:
-    static constexpr int kBodies = 5;           // drifter, townsman, elder, rancher, outlaw
+    static constexpr int kBodies = 6;           // drifter, townsman, elder, rancher, outlaw, woman
     static constexpr float kSkinDist = 90.0f;   // realistic body within this distance, procedural beyond
     bool HasBody(int b) const { return b >= 0 && b < kBodies && rig[b].model >= 0; }
     void BuildMeshes(Renderer& r);

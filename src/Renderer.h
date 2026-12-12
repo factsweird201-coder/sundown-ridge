@@ -51,6 +51,7 @@ struct GfxSettings {
     bool ao = true;               // screen-space ambient occlusion
     bool vsync = true;
     float treeDistance = 1400;
+    float hairDetail = 1.0f;      // strand hair: share of hairs drawn and how far out strands replace the shells
     float fovDeg = 62;
 };
 
@@ -157,6 +158,7 @@ public:
     Vec4 indoorA, indoorB;   // set by the game each frame (indoorB.x <= 0: none)
     Vec4 indoorC, indoorD;   // doorway half width/top, side window count/spacing | window half width, y0, y1
     float exposureMul = 1;   // eye adaptation on top of the sky-driven exposure (indoors)
+    float hairAuto = 1.0f;   // automatic strand-hair thinning when the frame rate drops (first thing to go)
     float dynScale = 1.0f;   // dynamic-resolution factor on top of settings.renderScale (browser build)
     void AfterPresent();            // writes a pending screenshot
     void RenderUiOnly(const Vec3& clear);   // loading screens: clear + UI batch only

@@ -81,16 +81,21 @@ float TerrainCurv(float2 xz, float y, float r)
 
 static float gCurv = 0;   // set by TerrainPS before TerrainAlbedo
 
-// snow holds on ledges and fills couloirs (concave gullies) on steep faces; bare rock on spurs
+// snow holds on ledges, benches and gentle couloirs; steep faces stay bare dark rock with only ragged
+// streaks of snow caught in their gullies. The edge where snow gives way to rock is broken up by a
+// noise in the plane of the face, so the line is wind-scoured and ragged instead of blobby.
 float SnowCover(float3 P, float slope, float n1)
 {
     float snowLine = SnowLineAt(P) + n1 * 90.0;
-    float above = saturate((P.y - snowLine) / 70.0);
-    // altitude helps snow cling, but never onto sheer faces: high peaks keep dark rock ribs and buttresses
-    float hold = saturate((0.48 - slope) * 4.0 + min((P.y - snowLine) / 600.0, 0.55));
-    float couloir = saturate(gCurv * 0.22 - 0.15) * saturate((P.y - snowLine + 60.0) / 120.0);
+    float alt = P.y - snowLine;
+    float above = saturate(alt / 70.0);
+    float br = NoiseP(float2(P.x + P.z, P.y * 1.6) / 9.0) * 0.6 + NoiseGP(P.xz / 23.0) * 0.4;
+    // the steepest slope snow can lie on: a little steeper high up where it is colder and stickier
+    float limit = 0.30 + min(max(alt, 0.0) / 1600.0, 0.10) + (br - 0.5) * 0.22;
+    float hold = saturate((limit - slope) * 8.0);
+    float couloir = saturate(gCurv * 0.16 - 0.25) * saturate((0.62 - slope) * 4.0) * saturate((alt + 60.0) / 120.0);
     float spur = saturate(-gCurv * 0.25);
-    return saturate(above * hold + couloir) * (1.0 - spur * 0.8);
+    return saturate(above * hold + couloir * saturate(br * 1.6 - 0.2)) * (1.0 - spur * 0.85);
 }
 
 float3 TerrainAlbedo(float3 P, float3 N, float4 bio, float dist, out float rockW, out float spec)
@@ -143,13 +148,25 @@ float3 TerrainAlbedo(float3 P, float3 N, float4 bio, float dist, out float rockW
     float3 greyRock = lerp(float3(0.17, 0.16, 0.15), float3(0.40, 0.37, 0.33), saturate(rn2 * 0.7 + tone * 0.6 - 0.1));
     greyRock = lerp(greyRock, greyRock * float3(1.08, 0.98, 0.86), saturate(tone * 2.0 - 1.0));   // iron staining
     greyRock *= saturate(1.0 - gCurv * 0.10) * (1.0 + saturate(-gCurv * 0.08)) * (0.92 + 0.12 * strata2);
+    // high-country granite is dark and wet with melt, so bare faces stand out against the snow
+    float alpine = saturate((P.y - SnowLineAt(P) + 40.0) / 160.0);
+    greyRock *= lerp(1.0, 0.62, alpine);
+    // fissures, slabs and lichen-dark seams on the face: structure that still reads at range, where the
+    // scan detail and detail normals have faded and a smooth face looked like moulded plastic
+    float fis = NoiseP(vuv / 13.0) * 0.55 + NoiseGP(vuv / 4.3) * 0.3 + NoiseP(vuv / 41.0) * 0.15;
+    greyRock *= lerp(1.0, 0.45 + 0.85 * fis, saturate(alpine + 0.35) * steep);
+    greyRock = lerp(greyRock, Luma(greyRock).xxx * float3(0.94, 0.98, 1.05), alpine * 0.65);   // cold, blue-grey stone
     float3 rock = lerp(greyRock, redRock, saturate(desert * 1.6 - 0.2));
     rockW = saturate((slope - 0.28 + (rn2 - 0.5) * 0.18) * 7.0);
     float3 c = lerp(ground, rock, rockW);
 
     // --- snow on high ground, clinging less to steep faces
     float snow = SnowCover(P, slope, n1);
-    c = lerp(c, float3(0.86, 0.89, 0.94), snow);
+    // old wind-packed snow varies: brighter fresh drifts, greyer crust, cooler in hollows
+    float drift = FbmTexP(P.xz / 40.0 + 5.3);
+    float3 snowC = float3(0.80, 0.83, 0.88) * (0.90 + 0.14 * drift);
+    snowC = lerp(snowC, snowC * float3(0.90, 0.95, 1.04), saturate(gCurv * 0.08));
+    c = lerp(c, snowC, snow);
 
     // --- wet banks and lake bed
     float shore = saturate(1 - (P.y - water) / 2.5);
@@ -166,7 +183,7 @@ float3 TerrainAlbedo(float3 P, float3 N, float4 bio, float dist, out float rockW
     // --- distant forests read as darker canopy
     c = lerp(c, float3(0.07, 0.11, 0.05) * (0.8 + 0.4 * n1), saturate(forest - 0.25) * saturate((dist - 500.0) / 900.0) * (1 - snow) * (1 - rockW * 0.5) * 0.85);
 
-    spec = snow * 0.25 + shore * 0.3;
+    spec = snow * 0.14 + shore * 0.3;
     return c;
 }
 
@@ -327,7 +344,8 @@ float4 TerrainPS(VOut i) : SV_Target
         float3 gr = clamp(g.alb, 0.0, 3.0);
         // soil scans carry their own hue (lilac grit, blue-grey pebbles) that read as purple blotches on the
         // golden ground: keep their light and shade but mostly drop their colour; rock and snow keep theirs
-        gr = lerp(Luma(gr).xxx, gr, lerp(0.3, 1.0, saturate(max(rockW, snow) * 1.5)));
+        float alpineR = saturate((P.y - SnowLineAt(P) + 40.0) / 160.0) * rockW * (1 - desert);
+        gr = lerp(Luma(gr).xxx, gr, lerp(0.3, 1.0, saturate(max(rockW, snow) * 1.5)) * (1 - alpineR * 0.75));
         float3 ratio = lerp(1.0, gr, fade * tileFade);
         // keep the rock and snow scans' own colours, tint the soil toward the biome palette
         albedo *= ratio;

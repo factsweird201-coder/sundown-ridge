@@ -24,7 +24,7 @@ No install needed. It runs on any laptop with a WebGPU browser (latest Chrome or
 
 ## Story mode
 
-Eight chapters, told through cinematic cutscenes and conversations with named characters:
+Ten chapters, told through cinematic cutscenes and conversations with named characters:
 
 | | Chapter |
 |---|---|
@@ -35,7 +35,9 @@ Eight chapters, told through cinematic cutscenes and conversations with named ch
 | V | **Rattler's Den** |
 | VI | **Fires on the Horizon** |
 | VII | **Sundown at Dry Creek** |
-| VIII | **Spring Thaw** |
+| VIII | **The Express Box**: after the stolen silver, from the assayer in Copper Gulch to Cutter Haines at Buzzard Rock |
+| IX | **Ruthie**: Hollis's watch, and his widow in Elk Pass |
+| X | **Spring Thaw** |
 
 The world changes with the story: the snow of the prologue gives way to the spring melt by the end.
 
@@ -224,7 +226,7 @@ These files are written next to the executable:
 | `src/World.*`, `src/WorldGen.cpp` | Terrain, mountain ranges, rivers, roads, biomes, towns, camps, homesteads, vistas, collision |
 | `src/WorldMeshes.cpp` | The building kit and props |
 | `src/Interiors.*` | Walk-in interiors for every building type |
-| `src/Story.cpp`, `src/Cutscene.cpp` | The eight-chapter story, objectives and cinematic scenes |
+| `src/Story.cpp`, `src/Cutscene.cpp` | The ten-chapter story, objectives and cinematic scenes |
 | `src/Talk.cpp` | Conversations with townsfolk |
 | `src/Law.cpp` | Witnesses, wanted status, lawmen, bounties |
 | `src/Encounters.cpp` | Road encounters, bounty hunters, the stagecoach, horse bond |

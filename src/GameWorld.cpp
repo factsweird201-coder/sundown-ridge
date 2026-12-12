@@ -90,7 +90,7 @@ Outfit Game::RandomOutfit(Rng& r, NpcRole role) {
     o.coatType = r.Chance(0.5f) ? 0 : (r.Chance(0.5f) ? 1 : 2);
     o.pantsType = r.Chance(0.35f) ? 1 : 0;
     o.collar = pick({0xB8A588, 0x9C8A6E, 0xC8BBA2});
-    // realistic body: 0 drifter, 1 townsman, 2 elder, 3 rancher (dark skin), 4 outlaw
+    // realistic body: 0 drifter, 1 townsman, 2 elder, 3 rancher (dark skin), 4 outlaw, 5 woman (story characters)
     if (sk > 0.55f) o.body = 3;
     else if (role == ROLE_OUTLAW || role == ROLE_LEADER) o.body = r.Chance(0.6f) ? 4 : 0;
     else if (role == ROLE_SHERIFF) o.body = 1;

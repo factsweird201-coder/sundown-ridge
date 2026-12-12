@@ -318,11 +318,14 @@ void Renderer::DrawSkinnedPass(int pass, int cascade) {
             if (fabsf(c.x) > mg || fabsf(c.y) > mg) continue;
         } else if (!cam.SphereVisible(d.center, d.o.radius > 0 ? d.o.radius : 1.3f) && pass == 0) continue;
         float camDist = Length(d.center - cam.pos);
-        bool nearStrands = pass == 0 && camDist < 14.0f;
+        // hair detail: the quality preset times the automatic thinning; a slow GPU draws fewer, wider hairs and
+        // hands over to the shells sooner, so the head reads the same while the strand cost falls
+        float hq = Clamp(settings.hairDetail * hairAuto, 0.15f, 1.0f);
+        bool nearStrands = pass == 0 && camDist < 3.0f + 11.0f * hq;
         // strand LOD: every hair within 2.5 m; past that a share falling with distance (hairs are stored in random
         // order, so any prefix is an even thinning) and each drawn hair counts for more coverage (mat.y), so the
         // head of hair stays as full while its cost falls with its size on screen
-        float strandShare = Clamp(2.5f / std::max(camDist, 0.1f), 0.1f, 1.0f);
+        float strandShare = Clamp(2.5f * hq / std::max(camDist, 0.1f), 0.1f, hq);
         D3D12_INDEX_BUFFER_VIEW ibv{m.ib.va, m.ib.size, DXGI_FORMAT_R32_UINT};
         cl->IASetIndexBuffer(&ibv);
         for (const SkinSubmesh& s : m.subs) {
