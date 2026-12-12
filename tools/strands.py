@@ -51,7 +51,7 @@ def grow_hair(cap_v, cap_t, cap_uv, cap_alpha, bvh, count=40000, points=6, seed=
     P0 = bw[:, :1] * a[ti] + bw[:, 1:2] * b[ti] + bw[:, 2:] * c[ti]
     uv = (bw[:, :, None] * UVt[ti]).sum(1)
     al = _sample_alpha(cap_alpha, uv) if cap_alpha is not None else np.ones(n_try)
-    keep = rng.random(n_try) < np.clip(al * 1.15, 0, 1) ** 0.8
+    keep = rng.random(n_try) < np.clip(al, 0, 1) ** 1.8                          # thins out over the hairline's soft edge
     P0, ti, al = P0[keep][:count], ti[keep][:count], al[keep][:count]
     N0 = fn[ti]
     n = len(P0)

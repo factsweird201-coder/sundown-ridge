@@ -150,8 +150,54 @@ def pack_chr(src):
             pk.image(mw, mh, d[q:q + mw * mh * 4], colour=(kind == 0), alpha_lossless=has_alpha)
             q += mw * mh * 4
         p += n
-    pk.bytes(d[p:])
+    tail = d[p:]
+    if ver >= 3:
+        tail = thin_strands(tail, materials, submeshes, verts, inds)
+    pk.bytes(tail)
     return pk
+
+
+def quantize_strands(raw, npt):
+    """float records -> 56-byte ones: root f32 x3, the other points as int16 offsets from it (0.05 mm), unit normal
+    int8 x3, joints/weights u8 x8, half width u16 (um), random u8, 2 pad bytes."""
+    rs = npt * 12 + 28
+    fin = struct.Struct('<%df3f8B2f' % (npt * 3))
+    fout = struct.Struct('<3f%dh3b8BHB2x' % ((npt - 1) * 3))
+    out = bytearray()
+    cl = lambda v, lo, hi: lo if v < lo else (hi if v > hi else v)
+    for k in range(len(raw) // rs):
+        r = fin.unpack_from(raw, k * rs)
+        pts, nrm, jw, hw, rnd = r[:npt * 3], r[npt * 3:npt * 3 + 3], r[npt * 3 + 3:npt * 3 + 11], r[-2], r[-1]
+        off = [cl(int(round((pts[i] - pts[i % 3]) / 0.00005)), -32767, 32767) for i in range(3, npt * 3)]
+        out += fout.pack(pts[0], pts[1], pts[2], *off, *[cl(int(round(c * 127)), -127, 127) for c in nrm], *jw,
+                         cl(int(round(hw * 1e6)), 0, 65535), cl(int(round(rnd * 255)), 0, 255))
+    return bytes(out)
+
+
+STRAND_SHARE = 0.6   # the browser draws (and so downloads) this share of each character's hairs
+
+
+def thin_strands(tail, materials, submeshes, verts, inds):
+    """Version 3 files: keep the first STRAND_SHARE of every strand group (hairs are stored in random order)."""
+    q = materials * 20 + submeshes * 12 + verts * 56 + inds * 4
+    head = bytearray(tail[:q])
+    nclip, nmark = struct.unpack_from('<2I', tail, q)
+    if nclip:                                   # baked clips: leave the file alone
+        return tail
+    q2 = q + 8 + nmark * 48
+    cnt, npt, ng = struct.unpack_from('<3I', tail, q2)
+    groups = [struct.unpack_from('<3I', tail, q2 + 12 + 12 * g) for g in range(ng)]
+    rs = npt * 12 + 28
+    base = q2 + 12 + 12 * ng
+    out_groups, recs, first = [], [], 0
+    for mat, f, c in groups:
+        k = max(1, int(c * STRAND_SHARE))
+        recs.append(quantize_strands(tail[base + f * rs: base + (f + k) * rs], npt))
+        out_groups.append((mat, first, k)); first += k
+    out = head + tail[q:q2] + struct.pack('<3I', first, npt | 0x100, ng)   # 0x100: quantized records
+    for g in out_groups:
+        out += struct.pack('<3I', *g)
+    return bytes(out) + b''.join(recs)
 
 
 def pack_tex(src):

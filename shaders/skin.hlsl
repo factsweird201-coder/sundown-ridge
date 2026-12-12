@@ -262,7 +262,7 @@ float4 SkinPS(SkinVOut i, bool front : SV_IsFrontFace) : SV_Target
         float3 V = normalize(camPos.xyz - P);
         float3 L = sunDir.xyz;
         // head hair: dyed (tint pre-divided by the map's mean luma); beard: the skin slot's tint is the hair colour, a < 0
-        float3 col = i.tint.w > 0 ? i.tint.rgb * Luma(ta.rgb) : (i.tint.w < 0 ? i.tint.rgb * Luma(ta.rgb) * 1.2 : ta.rgb);
+        float3 col = i.tint.w > 0 ? i.tint.rgb * Luma(ta.rgb) : (i.tint.w < 0 ? i.tint.rgb * Luma(ta.rgb) * float3(1.0, 0.88, 0.78) : ta.rgb);   // beards run darker and redder than the hair
         col *= 0.85 + 0.32 * rnd;
         col = lerp(col, Luma(col).xxx * 1.15, step(0.93, rnd) * 0.5);      // the odd grey-white hair
         // deep in the hair the light is blocked by the hairs above: the roots sit in shade, the tips are lit
@@ -280,7 +280,7 @@ float4 SkinPS(SkinVOut i, bool front : SV_IsFrontFace) : SV_Target
         float R = exp(-pow(sh + 0.12, 2) / 0.012) * cosD;
         float TRT = exp(-pow(sh - 0.2, 2) / 0.05) * cosD;
         float TT = pow(saturate(-dot(L, V)), 6.0) * saturate(1.0 - abs(sh) * 0.8);
-        float3 spec = R * 0.22 + TRT * 0.5 * col + TT * 0.9 * col;
+        float3 spec = R * 0.45 + TRT * 0.75 * col + TT * 0.9 * col;
         float3 c = sun * (col * diff * occ + spec * occ);
         c += Ambient(Ns, 1.0) * col * occ * 0.9;
         c += SkyColor(reflect(-V, Ns)) * 0.03 * occ;

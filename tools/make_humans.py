@@ -917,6 +917,7 @@ def export(name, v):
     materials, submeshes = [], []
     garment_geo = {}
     beard_src = None
+    face_src = None
     V_pos, V_nrm, V_uv, V_tan, V_j, V_w, I = [], [], [], [], [], [], []
     vbase = 0
     for o in meshes:
@@ -1233,6 +1234,7 @@ def export(name, v):
                     bt = head_t & (vmask[Lt] > 0.02).any(1)
                     gp, gn, gt, guv, gj, gw = obj_arrays
                     beard_src = (gp.copy(), gn.copy(), gj.copy(), gw.copy(), Lt[bt].copy(), UVh.copy(), hmask.copy())
+                    face_src = (gp.copy(), gn.copy(), gj.copy(), gw.copy(), Lt[head_t].copy(), UVh.copy(), hmask.copy())
                     nv_o = len(gp)
                     for k_ in (1, 2, 3):
                         V_pos.append(gp + gn * (0.0016 * k_)); V_nrm.append(gn); V_tan.append(gt); V_uv.append(guv); V_j.append(gj); V_w.append(gw)
@@ -1478,6 +1480,26 @@ def export(name, v):
                 rec2["p"] = sp2; rec = rec2
             s_groups.append((len(materials) - 1, sum(len(r) for r in s_recs), len(rec))); s_recs.append(rec)
             print(f"  beard strands: {len(sp)} ({time.time() - t0:.0f} s)")
+    if v.get("strands") and face_src is not None:
+        # vellus: fine pale down over the bare face and ears, seen as a soft fuzz where light grazes the outline
+        fv, fn_, fj, fw_, ftri, fuv, fmask = face_src
+        bvh_f = BVHTree.FromPolygons([Vector(p) for p in fv], [tuple(int(i) for i in t) for t in ftri])
+        down = np.clip(1.0 - fmask * 3.0, 0, 1).astype(np.float32)
+        sp, sn, sr, rt = strands.grow_beard(fv, fn_, ftri, fuv, down, bvh_f, count=9000, seed=len(name) * 7 + 5,
+                                            length=(0.0012, 0.0026), chin_len=0.0026, clump=0.0)
+        if len(sp):
+            vt_ = strands.strand_texture()
+            vt_[..., :3] *= np.array([0.80, 0.66, 0.55])
+            textures.append((0, albedo_chain(vt_, 64, False)))
+            materials.append((K_HAIR, len(textures) - 1, -1, 0.5, 2 | 0x80 | (9 << 8) | (40 << 24)))
+            P_h = s_recs[0].dtype["p"].shape[0] if s_recs else sp.shape[1]
+            q = np.linspace(0, sp.shape[1] - 1, P_h)
+            sp = np.stack([np.stack([np.interp(q, np.arange(sp.shape[1]), sp[i, :, a]) for a in range(3)], -1) for i in range(len(sp))]).astype(np.float32)
+            st = np.dtype([("p", "<f4", (P_h, 3)), ("n", "<f4", 3), ("j", "u1", 4), ("w", "u1", 4), ("hw", "<f4"), ("r", "<f4")])
+            rec = np.zeros(len(sp), dtype=st)
+            rec["p"] = sp; rec["n"] = sn; rec["j"] = fj[rt[:, 0]]; rec["w"] = fw_[rt[:, 0]]; rec["hw"] = 0.00004; rec["r"] = sr
+            s_groups.append((len(materials) - 1, sum(len(r) for r in s_recs), len(rec))); s_recs.append(rec)
+            print(f"  vellus: {len(sp)}")
     if s_recs:
         strand_chunk = (sum(len(r) for r in s_recs), s_recs[0].dtype["p"].shape[0], s_groups, np.concatenate(s_recs))
 

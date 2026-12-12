@@ -402,8 +402,31 @@ float4 MeshPS(VOut i, bool front : SV_IsFrontFace) : SV_Target
         s.albedo *= 1 - 0.35 * saturate(stain);
         float edgeW = smoothstep(0.17, 0.215, rr) * saturate(0.01 - lp.y * 0.0 + 1);
         s.albedo = lerp(s.albedo, Luma(s.albedo).xxx * 1.5 + 0.02, edgeW * 0.35 * (0.4 + mot));
-        s.N = BumpN(N, P, (fz - 0.5) * 0.0004 + (mot - 0.5) * 0.0012);
-        s.rough = 0.92; s.sheen = 0.8; s.wrap = 0.15;
+        // finger marks: where the crown is pinched to put the hat on and off, the felt is darker, flattened and shiny
+        float pinch = Gs(lp.y - 0.085, 0.02) * Gs(abs(lp.x) - 0.04, 0.018) * saturate(lp.z * 30.0);
+        s.albedo *= 1 - 0.3 * saturate(pinch * (0.7 + 0.6 * mot));
+        float hN = (fz - 0.5) * 0.0004 * (1 - pinch) + (mot - 0.5) * 0.0012;
+        s.rough = lerp(0.92, 0.62, saturate(pinch)); s.sheen = 0.8 * (1 - saturate(pinch)); s.wrap = 0.15;
+        // the band: smooth leather, stitched along both edges, a small worn-silver concho on the left
+        float band = step(-0.006, lp.y) * step(lp.y, 0.026) * step(rr, 0.14);
+        if (band > 0.5)
+        {
+            float ang = atan2(lp.z, lp.x);
+            float dash = step(0.45, frac(ang * 140.0));
+            float st = (Gs(lp.y - 0.0035, 0.0006) + Gs(lp.y - 0.0225, 0.0006)) * dash;
+            s.albedo = lerp(s.albedo, float3(0.55, 0.47, 0.36), saturate(st) * 0.6);
+            hN = (fz - 0.5) * 0.00012 + st * 0.00025;
+            s.rough = 0.62; s.sheen = 0.0; s.f0 = 0.035;
+            float3 cc = float3(-0.115, 0.013, 0.0);
+            float cd = lp.x < -0.08 ? length(float2(lp.z - cc.z, lp.y - cc.y)) : 1.0;
+            if (cd < 0.009)
+            {
+                s.albedo = float3(0.55, 0.53, 0.5) * (0.75 + 0.3 * fz); s.metal = 1; s.f0 = 0.6;
+                s.rough = 0.35 + 0.2 * mot;
+                hN = sqrt(saturate(1 - cd * cd / 0.000081)) * 0.0015 + step(abs(cd - 0.006), 0.0007) * 0.0003;
+            }
+        }
+        s.N = BumpN(N, P, hN);
     }
     else if (mid == 12)                    // sheepskin fur
     {

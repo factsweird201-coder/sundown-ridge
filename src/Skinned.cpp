@@ -102,16 +102,17 @@ int Renderer::LoadSkinModel(const char* path) {
     // version 3: hair strands, stored compactly (a polyline per hair) and built into camera-facing ribbons below
     struct StrandGroup { u32 material, first, count; };
     std::vector<StrandGroup> sGroups;
-    const u8* sData = nullptr; u32 sCount = 0, sPts = 0;
+    const u8* sData = nullptr; u32 sCount = 0, sPts = 0; bool sQuant = false;
     if (h.version >= 3 && rd.ok) {
         u32 sh[3];
-        if (rd.Bytes(sh, sizeof sh) && sh[1] >= 2 && sh[1] <= 16 && sh[2] <= 16 && sh[0] <= 400000) {
+        if (rd.Bytes(sh, sizeof sh)) { sQuant = (sh[1] & 0x100) != 0; sh[1] &= 0xFF; }   // 0x100: the browser's quantized records
+        if (rd.ok && sh[1] >= 2 && sh[1] <= 16 && sh[2] <= 16 && sh[0] <= 400000) {
             sCount = sh[0]; sPts = sh[1];
             for (u32 g = 0; g < sh[2] && rd.ok; g++) {
                 StrandGroup sg; if (!rd.Get(sg)) break;
                 if (sg.material < m.mats.size() && (u64)sg.first + sg.count <= sCount) sGroups.push_back(sg);
             }
-            sData = rd.Skip((size_t)sCount * (sPts * 12 + 28));
+            sData = rd.Skip((size_t)sCount * (sQuant ? 12 + (sPts - 1) * 6 + 16 : sPts * 12 + 28));
             if (!sData) { sCount = 0; sGroups.clear(); }
         }
         if (!rd.ok) { LogWrite("chr %s: bad clip data", path); m.clips.clear(); m.markers.clear(); }
@@ -127,18 +128,31 @@ int Renderer::LoadSkinModel(const char* path) {
     // across the view. pos = point, nrm = the scalp normal scaled by 1 + a per-hair random (the shader reads it back
     // from its length), uv = (side, root..tip), tan = (direction along the hair, half width), weights from the root.
     if (sCount) {
-        size_t stride = sPts * 12 + 28;
+        size_t stride = sQuant ? 12 + (sPts - 1) * 6 + 16 : sPts * 12 + 28;
+        std::vector<float> ptq(sPts * 3);
         for (const StrandGroup& sg : sGroups) {
             u32 first = (u32)idx.size();
-            u32 use = sg.count;
-#ifdef __EMSCRIPTEN__
-            use = use * 3 / 5;   // the browser draws a lighter head of hair (hairs are in random order: any prefix is even)
-#endif
+            u32 use = sg.count;   // (the browser's files carry 60% of the hairs: tools/web/pack_data.py)
             for (u32 s = sg.first; s < sg.first + use; s++) {
                 const u8* q = sData + s * stride;
-                const float* pt = (const float*)q;
                 float nr[3], wid, rnd; u8 jw[8];
-                memcpy(nr, q + sPts * 12, 12); memcpy(jw, q + sPts * 12 + 12, 8); memcpy(&wid, q + sPts * 12 + 20, 4); memcpy(&rnd, q + sPts * 12 + 24, 4);
+                const float* pt;
+                if (sQuant) {
+                    memcpy(ptq.data(), q, 12);
+                    const u8* o = q + 12;
+                    for (u32 k = 1; k < sPts; k++) for (int c = 0; c < 3; c++) {
+                        short v; memcpy(&v, o + ((k - 1) * 3 + c) * 2, 2); ptq[k * 3 + c] = ptq[c] + v * 0.00005f;
+                    }
+                    const u8* t = o + (sPts - 1) * 6;
+                    for (int c = 0; c < 3; c++) nr[c] = (signed char)t[c] / 127.0f;
+                    memcpy(jw, t + 3, 8);
+                    unsigned short hw; memcpy(&hw, t + 11, 2); wid = hw * 1e-6f;
+                    rnd = t[13] / 255.0f;
+                    pt = ptq.data();
+                } else {
+                    pt = (const float*)q;
+                    memcpy(nr, q + sPts * 12, 12); memcpy(jw, q + sPts * 12 + 12, 8); memcpy(&wid, q + sPts * 12 + 20, 4); memcpy(&rnd, q + sPts * 12 + 24, 4);
+                }
                 u32 base = (u32)verts.size();
                 for (u32 k = 0; k < sPts; k++) {
                     Vec3 P(pt[k * 3], pt[k * 3 + 1], pt[k * 3 + 2]);
