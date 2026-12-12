@@ -218,6 +218,22 @@ float4 SkinPS(SkinVOut i, bool front : SV_IsFrontFace) : SV_Target
         float cut = (kind > 1.5 ? 0.18 : 0.5) + (Hash12(i.pos.xy) - 0.5) * 0.25;
         if (ta.a < cut) discard;
     }
+    float shell = fmod(floor(flags / 16.0), 4.0);  // hair shells 1..3 over the cap: cut into tapering tufts
+    if (shell > 0.5)
+    {
+        const float F = 110.0;                       // tufts per uv unit (clumps about half a centimetre apart)
+        float2 g = i.uv * F, c = floor(g);
+        float dmin = 9.0;
+        [unroll] for (int dy = -1; dy <= 1; dy++)
+        [unroll] for (int dx = -1; dx <= 1; dx++)
+        {
+            float2 o = float2(dx, dy);
+            dmin = min(dmin, length(g - (c + o + Hash22(c + o) * 0.8 + 0.1)));
+        }
+        float lod = max(fwUV.x, fwUV.y) * F;         // shells fade out once a tuft is under a couple of pixels
+        float r = 0.7 * (1.0 - shell / 3.6) * saturate(2.4 - lod * 1.4);
+        if (dmin > r || ta.a < 0.5 + 0.08 * shell) discard;
+    }
     float3 N = normalize(i.nrm);
     if (!front) N = -N;
     float3 T = normalize(i.tan.xyz - N * dot(i.tan.xyz, N));
@@ -279,6 +295,11 @@ float4 SkinPS(SkinVOut i, bool front : SV_IsFrontFace) : SV_Target
     else if (kind < 2.5)                    // hair cards: strand-aligned (Kajiya-Kay) highlights
     {
         s.rough = 0.55; s.wrap = 0.25; s.ao = lerp(0.55, 1.0, ta.a);
+        if (fmod(floor(flags / 8.0), 2.0) < 1.0)
+        {   // head hair: dark at the roots, the tufts' tips lighter and catching the light
+            s.ao *= 0.68 + 0.1 * shell;
+            s.albedo *= 0.9 + 0.08 * shell;
+        }
         if (fmod(floor(flags / 8.0), 2.0) >= 1.0) { s.f0 = 0.02; s.specOcc = 0.5; s.rough = 0.62; }   // coarse horse hair: duller
         float3 V = normalize(camPos.xyz - P);
         float3 Hh = normalize(sunDir.xyz + V);

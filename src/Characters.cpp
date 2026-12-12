@@ -1030,7 +1030,8 @@ void Characters::LoadSkinnedBodies(Renderer& r) {
         for (size_t b = 0; b < nb; b++) visit((int)b);
         R.thighMid = (m.bones[R.thigh[0]].head + m.bones[R.thigh[1]].head) * 0.5f;
         // finger curl axes: across the knuckles, oriented so a positive angle closes the hand towards the palm
-        R.curlSide.assign(nb, -1); R.curlAxis.assign(nb, Vec3(1, 0, 0)); R.curlScale.assign(nb, 0);
+        R.curlSide.assign(nb, -1); R.curlAxis.assign(nb, Vec3(1, 0, 0)); R.curlRelax.assign(nb, 0); R.curlHold.assign(nb, 0);
+        R.restQ.assign(nb, Mat4::Identity());
         for (int s = 0; s < 2; s++) {
             int idx1 = bone("index_01", s), pk1 = bone("pinky_01", s), th1 = bone("thumb_01", s);
             if (idx1 < 0 || pk1 < 0) continue;
@@ -1040,20 +1041,44 @@ void Characters::LoadSkinnedBodies(Renderer& r) {
             Vec3 palm = th1 >= 0 ? m.bones[th1].head - hh : Cross(down, across);
             palm = palm - down * Dot(palm, down) - across * Dot(palm, across);
             palm = Length(palm) > 1e-5f ? Normalize(palm) : Cross(down, across);
+            auto childOf = [&](int b) { for (size_t c = 0; c < nb; c++) if (m.bones[c].parent == b) return (int)c; return -1; };
+            auto dirOf = [&](int b) {
+                int ch = b >= 0 ? childOf(b) : -1;
+                Vec3 d = ch >= 0 ? m.bones[ch].head - m.bones[b].head : down;
+                return Length(d) > 1e-5f ? Normalize(d) : down;
+            };
+            // the bind pose has the fingers fanned wide and the thumb stuck out sideways: a relaxed hand
+            // keeps them close together, the thumb resting in front of the index finger
+            int mid1 = bone("middle_01", s);
+            Vec3 dMid = mid1 >= 0 ? dirOf(mid1) : down;
+            // per-joint curl, index -> pinky closing a little more each finger (as a hand at rest does)
+            static const char* names[5] = {"thumb", "index", "middle", "ring", "pinky"};
+            static const float relax[5][3] = {{0.10f, 0.18f, 0.22f}, {0.22f, 0.38f, 0.26f}, {0.30f, 0.48f, 0.30f}, {0.38f, 0.56f, 0.32f}, {0.46f, 0.62f, 0.34f}};
+            static const float hold[5][3]  = {{0.35f, 0.55f, 0.50f}, {1.15f, 1.45f, 0.95f}, {1.25f, 1.50f, 1.00f}, {1.30f, 1.50f, 1.00f}, {1.35f, 1.45f, 0.95f}};
+            static const float together[5] = {0.0f, 0.7f, 0.0f, 0.65f, 0.6f};
             for (size_t b = 0; b < nb; b++) {
                 const std::string& n = m.bones[b].name;
                 if (n.size() < 3 || n.compare(n.size() - 2, 2, side[s]) != 0) continue;
-                bool thumb = n.rfind("thumb", 0) == 0;
-                bool finger = thumb || n.rfind("index", 0) == 0 || n.rfind("middle", 0) == 0 || n.rfind("ring", 0) == 0 || n.rfind("pinky", 0) == 0;
-                if (!finger) continue;
-                // per-bone axis: perpendicular to the bone and the palm normal
-                int ch = -1;
-                for (size_t c = 0; c < nb; c++) if (m.bones[c].parent == (int)b) { ch = (int)c; break; }
-                Vec3 d = ch >= 0 ? m.bones[ch].head - m.bones[b].head : down;
-                d = Length(d) > 1e-5f ? Normalize(d) : down;
-                Vec3 ax = Cross(d, palm);
+                int f = -1;
+                for (int k = 0; k < 5; k++) if (n.rfind(names[k], 0) == 0) f = k;
+                if (f < 0) continue;
+                int j = n.find("_01") != std::string::npos ? 0 : (n.find("_02") != std::string::npos ? 1 : 2);
+                Vec3 d = dirOf((int)b);
+                Mat4 Q = Mat4::Identity();
+                if (j == 0 && f > 0) {
+                    Vec3 t = Normalize(d + (dMid - d) * together[f]);
+                    Q = RotBetween(d, t);
+                } else if (j == 0 && f == 0) {
+                    // thumb: swing it in toward the palm and down along the index finger
+                    Vec3 t = Normalize(down * 0.8f + across * 0.32f + palm * 0.5f);
+                    Q = RotBetween(d, Normalize(d + (t - d) * 0.65f));
+                }
+                Vec3 d2 = Q.TransformDir(d);
+                Vec3 pq = Q.TransformDir(palm);
+                Vec3 ax = Cross(d2, f == 0 ? Normalize(pq + across * 0.6f) : pq);   // the thumb closes across the palm
                 if (Length(ax) < 1e-4f) ax = across;
-                R.curlSide[b] = s; R.curlAxis[b] = Normalize(ax); R.curlScale[b] = thumb ? 0.35f : 1.0f;
+                R.curlSide[b] = s; R.curlAxis[b] = Normalize(ax); R.restQ[b] = Q;
+                R.curlRelax[b] = relax[f][j]; R.curlHold[b] = hold[f][j];
             }
         }
         R.model = id;
@@ -1477,7 +1502,7 @@ void Characters::DrawHuman(Renderer& r, const HumanPose& p, const Outfit& o, flo
     }
     const Mat4 rootR = RotOnly(root);
     const float dy = (onFoot || p.death > 0) ? R.thighMid.y - 0.95f : 0.0f;   // keep the real legs' feet on the ground
-    const float curl[2] = {fHold[0] ? 1.2f : 0.28f, fHold[1] ? 1.2f : 0.28f};
+
     for (int b : R.order) {
         if (b >= (int)nb) continue;
         int par = M.bones[b].parent;
@@ -1510,7 +1535,7 @@ void Characters::DrawHuman(Renderer& r, const HumanPose& p, const Outfit& o, flo
             } else Rw[b] = Rw[b] * qFore[k];
         }
         else if (src[b]) {}
-        else if (R.curlSide[b] >= 0) Rw[b] = AxisAngle(R.curlAxis[b], curl[R.curlSide[b]] * R.curlScale[b]) * Rp;
+        else if (R.curlSide[b] >= 0) Rw[b] = R.restQ[b] * AxisAngle(R.curlAxis[b], fHold[R.curlSide[b]] ? R.curlHold[b] : R.curlRelax[b]) * Rp;
         else Rw[b] = Rp;
         pal[b] = T(hb * -1.0f) * Rw[b] * T(pos[b]);
     }

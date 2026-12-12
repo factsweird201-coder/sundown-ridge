@@ -575,6 +575,51 @@ def export(name, v):
         print(f"  tex {os.path.basename(key[0])} -> {chain[0].shape[1]}x{chain[0].shape[0]} kind {kind}")
         return tex_key[key]
 
+    # the hair shell's surface (game space), so the skin under its edge can be shaded as cropped hair, not bare scalp
+    from mathutils.bvhtree import BVHTree
+    hair_bvh = None
+    for o in meshes:
+        if (ObjectService.get_object_type(o) or "").lower() != "hair":
+            continue
+        eo_ = o.evaluated_get(dg); me_ = eo_.to_mesh()
+        mw_ = o.matrix_world
+        hv = [mw_ @ v.co for v in me_.vertices]
+        hv = [Vector((-c.x, c.z, -c.y)) for c in hv]
+        me_.calc_loop_triangles()
+        tris_ = [tuple(t.vertices) for t in me_.loop_triangles]
+        hair_bvh = BVHTree.FromPolygons(hv, tris_)
+        # per-triangle corner uvs and the hair map's coverage: the shell is a full cap, its alpha decides where hair is
+        uvl = me_.uv_layers.active.data
+        hair_tuv = [[tuple(uvl[li].uv) for li in t.loops] for t in me_.loop_triangles]
+        hair_tri_v = tris_
+        hair_v = hv
+        hd, _ = find_images(o.material_slots[0].material if o.material_slots else None)
+        # widened past the fuzzy edge so the shading runs a little below the hairline, the way cropped hair thins out
+        hair_alpha = np.clip(blur(image_pixels(hd)[..., 3].astype(np.float32), 20) * 1.7, 0, 1) if hd is not None else None
+        eo_.to_mesh_clear()
+        break
+
+    def hair_cover(p):
+        """Hair coverage over a skin point: the hair map's alpha at the nearest point of the shell, faded with distance."""
+        loc, _, ti, dist = hair_bvh.find_nearest(Vector(p), 0.03)
+        if loc is None:
+            return 0.0
+        fade = min(max((0.022 - dist) / 0.014, 0.0), 1.0)
+        if hair_alpha is None or fade <= 0:
+            return fade
+        a, b, c = (hair_v[k] for k in hair_tri_v[ti])
+        v0, v1, v2 = b - a, c - a, loc - a
+        d00, d01, d11, d20, d21 = v0.dot(v0), v0.dot(v1), v1.dot(v1), v2.dot(v0), v2.dot(v1)
+        den = d00 * d11 - d01 * d01
+        if abs(den) < 1e-14:
+            return 0.0
+        wb = (d11 * d20 - d01 * d21) / den; wc = (d00 * d21 - d01 * d20) / den; wa = 1 - wb - wc
+        (ua, va), (ub, vb), (uc, vc) = hair_tuv[ti]
+        u = wa * ua + wb * ub + wc * uc; v = wa * va + wb * vb + wc * vc
+        h, w = hair_alpha.shape
+        x = int(np.clip(u % 1.0 * w, 0, w - 1)); y = int(np.clip((1 - v % 1.0) * h, 0, h - 1))
+        return fade * float(hair_alpha[y, x])
+
     materials, submeshes = [], []
     V_pos, V_nrm, V_uv, V_tan, V_j, V_w, I = [], [], [], [], [], [], []
     vbase = 0
@@ -644,6 +689,8 @@ def export(name, v):
         d3 = sum(np.linalg.norm(tp[:, a] - tp[:, b], axis=1).sum() for a, b in ((0, 1), (1, 2), (2, 0)))
         d2 = sum(np.linalg.norm(tu[:, a] - tu[:, b], axis=1).sum() for a, b in ((0, 1), (1, 2), (2, 0)))
         uvq = int(np.clip(round(d3 / max(d2, 1e-6) * 40), 1, 255))
+        obj_arrays = (V_pos[-1], V_nrm[-1], V_tan[-1], V_uv[-1], V_j[-1], V_w[-1])
+        shells_added = 0
         for mi in np.unique(tm):
             mat = o.material_slots[mi].material if mi < len(o.material_slots) else None
             diff, nrm = find_images(mat)
@@ -659,7 +706,49 @@ def export(name, v):
                 Pg = np.column_stack([-P[:, 0], P[:, 2], -P[:, 1]])
                 npx[..., 3] = facial_hair_mask(Pg, Wh, UV, inv[tl].reshape(-1, 3), alb, npx.shape[0])
                 print(f"  facial hair mask: {np.mean(npx[..., 3] > 0.5) * 100:.2f}% of the skin map")
-                ta = add_tex(diff, 0, size, False, weather_skin)
+                # working hands: where the hand and finger bones drive the skin
+                handb = [bidx[b] for b in bidx if b.startswith(("hand", "thumb", "index", "middle", "ring", "pinky"))]
+                Whand = np.where(np.isin(J[vi], handb), W[vi], 0).sum(1).astype(np.float32)
+                HM, _ = raster_attrs(UV, inv[tl].reshape(-1, 3), Whand[:, None], 2048)
+                handm = blur(np.clip(HM[..., 0] * 1.4 - 0.2, 0, 1), 3)
+                print(f"  hands: {np.mean(handm > 0.5) * 100:.2f}% of the skin map")
+                def weather_hands(px, hm=handm):
+                    if px.shape[0] != hm.shape[0]:
+                        return px
+                    rgb = px[..., :3]
+                    lum = rgb.mean(axis=2)
+                    crease = np.clip((blur(lum, 4) - lum) * 5.0 - 0.05, 0, 1)          # knuckle lines, nail folds, palm creases
+                    rng = np.random.default_rng(9)
+                    grime = blur(rng.random(hm.shape).astype(np.float32), 6)
+                    grime = np.clip((grime - grime.mean()) * 5 + 0.5, 0, 1)
+                    m = hm[..., None]
+                    tan = (rgb * 0.55 + lum[..., None] * 0.45) * np.array([0.86, 0.80, 0.72])   # weathered: duller and browner, not redder (skin lighting adds the warmth)
+                    tan = tan * (1 - 0.12 * grime[..., None])
+                    dirt = np.array([0.20, 0.13, 0.08]) * (0.7 + 0.6 * grime[..., None])
+                    tan = tan * (1 - 0.4 * crease[..., None]) + dirt * 0.4 * crease[..., None]
+                    out = px.copy(); out[..., :3] = rgb * (1 - m) + tan * m
+                    return out
+                post_skin = lambda px: weather_hands(weather_skin(px))
+                post_skin.__name__ = "post_skin_h"
+                if hair_bvh is not None:
+                    above = Pg[:, 1] > Pg[:, 1].max() - 0.32          # head only (hands can come near the hair in the bind pose)
+                    sv = np.array([hair_cover(p) if up else 0.0 for p, up in zip(Pg, above)], dtype=np.float32)
+                    SM, _ = raster_attrs(UV, inv[tl].reshape(-1, 3), sv[:, None], 2048)
+                    scalp = blur(SM[..., 0], 2)
+                    print(f"  scalp shading: {np.mean(scalp > 0.5) * 100:.2f}% of the skin map")
+                    def post_skin(px, sc=scalp):
+                        px = weather_hands(weather_skin(px))
+                        if px.shape[0] != sc.shape[0]:
+                            return px
+                        rng = np.random.default_rng(5)
+                        grain = blur(rng.random(sc.shape).astype(np.float32), 1)
+                        grain = np.clip((grain - grain.mean()) * 6 + 0.5, 0, 1)
+                        h = (sc * (0.55 + 0.45 * grain))[..., None]           # cropped hair over the scalp, ragged at the line
+                        rgb = px[..., :3]
+                        dark = rgb.mean(axis=2, keepdims=True) * np.array([0.55, 0.47, 0.40]) + 0.012
+                        px = px.copy(); px[..., :3] = rgb * (1 - h * 0.8) + dark * h * 0.8
+                        return px
+                ta = add_tex(diff, 0, size, False, post_skin)
                 textures.append((1, normal_chain(npx, 1024)))
                 tb = len(textures) - 1
                 flags = slot_of(o, kind, v) << 8
@@ -709,6 +798,21 @@ def export(name, v):
             sel = tri[tm == mi].reshape(-1)
             submeshes.append((len(materials) - 1, len(I) and sum(len(x) for x in I), len(sel)))
             I.append(sel.astype(np.uint32))
+            if kind == K_HAIR and slot_of(o, kind, v) == 4:
+                # three shells over the hair, 2 mm apart: the shader cuts each into tapering tufts (fur-shell style),
+                # so the cut hair has depth and a broken silhouette instead of reading as one smooth cap
+                gp, gn, gt, guv, gj, gw = obj_arrays
+                nv_o = len(gp)
+                for k in (1, 2, 3):
+                    V_pos.append(gp + gn * (0.002 * k)); V_nrm.append(gn); V_tan.append(gt); V_uv.append(guv); V_j.append(gj); V_w.append(gw)
+                    base_k = vbase + nv_o * (1 + shells_added)
+                    shells_added += 1
+                    materials.append((kind, ta, tb, rough, flags | (k << 4)))
+                    sk = (tri[tm == mi] - vbase + base_k).reshape(-1)
+                    submeshes.append((len(materials) - 1, len(I) and sum(len(x) for x in I), len(sk)))
+                    I.append(sk.astype(np.uint32))
+                print(f"  hair shells: 3 x {len(sel) // 3} tris")
+        vbase += len(uniq) * shells_added
         print(f"  {o.name}: {uvq / 40:.2f} m/uv, kind {kind}, {len(uniq)} verts, {nt} tris, mats {[ (m.name if m else None) for m in [s.material for s in o.material_slots]]}")
         vbase += len(uniq)
         eo.to_mesh_clear()

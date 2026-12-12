@@ -130,6 +130,13 @@ def pack_chr(src):
         # skin (exported at 2048) keeps 1024; clothing, hair and every normal map go to half that: their fine
         # detail comes from the shader (woven fabric, pores), and five people's full sets would not fit in a browser
         lim = (MAX_CHR if w >= 2048 else MAX_CHR // 2) if kind == 0 else MAX_NRM
+        if kind == 0 and w >= 1024:
+            # head hair (alpha-cut, about half covered) keeps full size: halved, its strands smear into a helmet;
+            # brows and lashes are mostly empty and stay at half
+            a = d[p + 3:p + w * h * 4:4 * 61]
+            cover = sum(1 for b in a if b > 128) / max(1, len(a))
+            if 0.25 < cover < 0.9:
+                lim = MAX_CHR
         drop = 0
         while mips - drop > 1 and max(w >> drop, h >> drop) > lim:
             drop += 1

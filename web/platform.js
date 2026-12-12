@@ -72,6 +72,7 @@ var SRP = (function () {
     if (!AC) return;
     A.ctx = new AC();
     A.master = A.ctx.createGain(); A.master.connect(A.ctx.destination);
+    if (/[?&](tour|models|mute)\b/.test(location.search)) A.master.gain.value = 0;   // test runs (and ?mute) stay silent
     const resume = () => { if (A.ctx.state !== 'running') A.ctx.resume(); };
     for (const ev of ['pointerdown', 'keydown', 'touchstart']) window.addEventListener(ev, resume, true);
   };

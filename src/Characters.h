@@ -95,7 +95,8 @@ private:
         std::vector<int> order;                 // parents before children
         std::vector<int> curlSide;              // finger bones: 0 left, 1 right, -1 not a finger
         std::vector<Vec3> curlAxis;             // knuckle axis (bind space)
-        std::vector<float> curlScale;           // thumb curls less
+        std::vector<float> curlRelax, curlHold; // per-joint curl (radians): hanging loose / closed on a grip
+        std::vector<Mat4> restQ;                // bind-space correction: fingers drawn together, thumb in beside the index
         Vec3 thighMid;
     };
     SkinRig rig[8];

@@ -428,7 +428,7 @@ static void Tour(float t, float prevT) {
 // Model viewer for testing (--models): poses people and animals in the main street
 // and photographs them close up with the photo-mode camera.
 static int g_modelScene = -1;
-static int g_modelFirst = 0, g_modelCount = 25;   // --models-from N: start at scene N
+static int g_modelFirst = 0, g_modelCount = 27;   // --models-from N: start at scene N
 static float g_modelT = 0;
 static Outfit g_mo[3];
 static Vec3 ModelPt(float along, float side) { Vec3 p = g_game.TownPoint(-20 + along, side); p.y = g_world.Height(p.x, p.z); return p; }
@@ -494,6 +494,8 @@ static void Models(float t, float prevT) {
     case 22: ModelLook(ModelPt(0.5f, -10.5f) + up * 1.3f, ModelPt(0.5f, 0) + up * 0.7f, 50); break;
     case 23: ModelLook(ModelPt(0.0f, -7.5f) + up * 1.2f, ModelPt(0.0f, 0) + up * 1.0f, 46); break;   // rifle carry / aim
     case 24: ModelLook(ModelPt(2.4f, -2.6f) + up * 1.3f, ModelPt(0.6f, 0) + up * 0.8f, 44); break;   // saddled paint grazing, head-on
+    case 25: ModelLook(ModelPt(-0.55f, -0.75f) + up * 0.95f, ModelPt(-0.22f, 0) + up * 0.86f, 30); break;   // hands, relaxed
+    case 26: ModelLook(ModelPt(-0.55f, -0.65f) + up * 1.95f, ModelPt(0, 0) + up * 1.62f, 34); break;      // hair from above-front
     default: break;
     }
     (void)ya;
@@ -518,7 +520,10 @@ static void DrawModelScene() {
     HorseLook bison; bison.coat = Vec3(0.20f, 0.12f, 0.07f); bison.mane = Vec3(0.09f, 0.06f, 0.04f);
     HorseLook wolf; wolf.coat = Vec3(0.34f, 0.31f, 0.27f);
     switch (g_modelScene) {
-    case 9: case 10: {
+    case 25:
+        human(ModelPt(0, 0), yc, 1, 0, 1, false);
+        break;
+    case 9: case 10: case 26: {
         Outfit o = g_mo[0]; o.hasHat = false; o.beard = g_modelScene == 10;
         HumanPose hp; hp.pos = ModelPt(0, 0); hp.yaw = yc; g_chars.DrawHuman(r, hp, o, 0, nullptr, 2);
         break;
@@ -764,7 +769,7 @@ static bool RunFrame() {
         float prev = autoT;
         autoT += std::min(dt, 0.05f);
         Models(autoT, prev);
-        if (autoT > 5 + (g_modelCount - g_modelFirst) * 3 + 0.5f) return false;
+        if (autoT > 5 + (g_modelCount - g_modelFirst) * 3 + 2.0f) return false;   // leave the last shot time to save
     }
 
     double c0 = g_platform.Now();
@@ -836,7 +841,8 @@ int main() {
     s_tour = EM_ASM_INT({ return location.search.indexOf('tour') >= 0 ? 1 : 0; }) != 0;
     // ?models runs the model viewer (&from=N starts at scene N)
     s_models = EM_ASM_INT({ return location.search.indexOf('models') >= 0 ? 1 : 0; }) != 0;
-    if (s_models) g_modelFirst = EM_ASM_INT({ const m = location.search.match(/from=(\d+)/); return m ? parseInt(m[1]) : 0; });
+    if (s_models) g_modelFirst = EM_ASM_INT({ const m = location.search.match(/from=([0-9]+)/); return m ? parseInt(m[1]) : 0; });
+    if (s_models) g_modelCount = EM_ASM_INT({ const m = location.search.match(/to=([0-9]+)/); return m ? parseInt(m[1]) + 1 : 27; });
     g_game.noAutosave = s_tour || s_models;
     if (s_tour) EM_ASM({ fetch('tourstart', { method: 'POST' }).catch(() => {}); });
 #else
