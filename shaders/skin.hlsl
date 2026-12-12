@@ -234,7 +234,33 @@ float4 SkinPS(SkinVOut i, bool front : SV_IsFrontFace) : SV_Target
         if (ta.a < cut) discard;
     }
     float shell = fmod(floor(flags / 16.0), 4.0);  // hair shells 1..3 over the cap: cut into tapering tufts
-    if (shell > 0.5)
+    float beardH = 0;                              // beard shells: how far up this strand reaches (0..1)
+    if (shell > 0.5 && kind < 0.5)
+    {
+        // beard shells over the face: strands about a millimetre apart, as long as the growth (-tint.a: 0..1 stubble,
+        // +1 for a grown beard) and the beard map allow; a stubble only reaches the first shell
+        float grow = max(-i.tint.a, 0.0);
+        float bm = tModB.Sample(sWrap, i.uv).a;
+        float F = max(i.fab.y, 0.01) / 0.0011;
+        float2 g = i.uv * F, c = floor(g);
+        float dmin = 9.0, hsh = 0.0;
+        [unroll] for (int dy = -1; dy <= 1; dy++)
+        [unroll] for (int dx = -1; dx <= 1; dx++)
+        {
+            float2 o = float2(dx, dy), h2 = Hash22(c + o);
+            float d = length(g - (c + o + h2 * 0.8 + 0.1));
+            if (d < dmin) { dmin = d; hsh = h2.x; }
+        }
+        float edge = (SkinNoise(i.lpos * 160.0) - 0.5) * 0.35;
+        float m = smoothstep(0.25, 0.75, bm + edge);
+        float len = (saturate(grow) * 0.3 + saturate(grow - 1.0) * 0.7) * m * (0.55 + 0.45 * hsh);
+        if (grow < 1.0 && hsh < 0.4) discard;                                   // stubble: not every follicle shows
+        float lod = max(fwUV.x, fwUV.y) * F;
+        float r = 0.5 * (1.0 - shell / 3.8) * saturate(2.4 - lod * 1.2) * lerp(0.6, 1.0, saturate(grow - 1.0));   // stubble: sparser, finer
+        if (len < (shell - 0.5) / 3.0 || dmin > r) discard;
+        beardH = shell / 3.0;
+    }
+    else if (shell > 0.5)
     {
         const float F = 110.0;                       // tufts per uv unit (clumps about half a centimetre apart)
         float2 g = i.uv * F, c = floor(g);
@@ -265,6 +291,8 @@ float4 SkinPS(SkinVOut i, bool front : SV_IsFrontFace) : SV_Target
     }
     Surf s = MakeSurf(albedo, N);
     s.rough = i.mat.y;
+    bool roughMap = kind < 0.5 && fmod(floor(flags / 64.0), 2.0) >= 1.0;   // the head map keeps roughness in alpha
+    if (roughMap) s.rough = ta.a;
     float hairMask = 0;                     // skin maps carry where a beard grows in alpha
     if (fmod(floor(flags / 4.0), 2.0) >= 1.0)
     {
@@ -282,13 +310,21 @@ float4 SkinPS(SkinVOut i, bool front : SV_IsFrontFace) : SV_Target
         float pore = SkinNoise(lp * 900.0);
         float mott = SkinNoise(lp * 60.0 + 3.1);
         s.albedo *= 0.94 + 0.12 * mott;
-        s.rough = clamp(s.rough + (pore - 0.5) * 0.18, 0.3, 0.8);
+        s.rough = roughMap ? clamp(s.rough + (pore - 0.5) * 0.06, 0.1, 0.85) : clamp(s.rough + (pore - 0.5) * 0.18, 0.3, 0.8);
         s.f0 = 0.028;
-        s.wrap = float3(0.34, 0.18, 0.12);
+        s.wrap = float3(0.4, 0.21, 0.13);           // light soaks into skin and comes back out redder past the shadow line
         s.N = normalize(s.N + (T * (SkinNoise(lp * 1400.0) - 0.5) + B * (SkinNoise(lp * 1400.0 + 7.7) - 0.5)) * 0.08);
         // stubble / short beard: tint.rgb = hair colour, -tint.a = stubble (0..1) + 1 for a grown-out beard
         float grow = max(-i.tint.a, 0.0);
-        if (grow > 0.001 && kind < 0.5)
+        if (beardH > 0)
+        {   // a beard strand: hair colour, darker at the root, catching light at the tips; dry, no skin glow
+            float3 hc = i.tint.rgb;
+            s.albedo = hc * (0.5 + 0.45 * beardH) + 0.01;
+            s.rough = 0.62; s.wrap = 0.05; s.f0 = 0.04;
+            s.ao *= 0.6 + 0.4 * beardH;
+            s.N = normalize(s.N + (T * (SkinNoise(lp * 1800.0) - 0.5) + B * (SkinNoise(lp * 1800.0 + 3.3) - 0.5)) * 0.6);
+        }
+        else if (grow > 0.001 && kind < 0.5)
         {
             float amt = saturate(grow), beard = saturate(grow - 1.0);
             float edge = SkinNoise(lp * 160.0) - 0.5;                  // ragged growth line, not an airbrushed edge

@@ -250,7 +250,7 @@ void Renderer::DrawSkinnedPass(int pass, int cascade) {
             if (pso != current) { cl->SetPipelineState(pso); current = pso; }
             u32 slot = (mt.flags >> 8) & 0xFF;
             SkinInstance inst;
-            float flags = (float)((mt.flags & 1) | (mt.texB >= 0 ? 4 : 0) | (mt.flags & 8) | (mt.flags & 0x30));   // 0x30: hair shell level
+            float flags = (float)((mt.flags & 1) | (mt.texB >= 0 ? 4 : 0) | (mt.flags & 8) | (mt.flags & 0x70));   // 0x30: shell level, 0x40: roughness in albedo alpha
             inst.mat = Vec4((float)mt.kind, mt.rough, d.o.flash, flags);
             inst.tint = slot < SS_COUNT ? d.o.tint[slot] : Vec4(1, 1, 1, 0);
             inst.extra = Vec4((float)d.palette, slot < SS_COUNT ? d.o.fabric[slot] : 0.0f, (float)(mt.flags >> 24) / 40.0f, 0);   // y fabric, z metres per uv

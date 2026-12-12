@@ -130,7 +130,8 @@ def pack_chr(src):
         n = chain_bytes(w, h, mips)
         # skin (exported at 2048) keeps 1024; normal maps go to half that (their fine detail is re-made in the shader:
         # woven fabric, pores), and so do the mostly empty brow and lash cards
-        lim = (MAX_CHR if w >= 2048 else MAX_CHR // 2) if kind == 0 else MAX_NRM
+        # (the head's own maps, exported at 2048, keep 1024 for both colour and normals: that is where people look)
+        lim = (MAX_CHR if w >= 2048 else MAX_CHR // 2) if kind == 0 else (MAX_CHR if w >= 2048 else MAX_NRM)
         if kind == 0 and w >= 1024:
             a = d[p + 3:p + w * h * 4:4 * 61]
             cover = sum(1 for b in a if b > 128) / max(1, len(a))

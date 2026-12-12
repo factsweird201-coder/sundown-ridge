@@ -60,10 +60,13 @@ VARIANTS = {
 RUGGED = {"head-square": 0.35, "head-age-incr": 0.25, "chin-width-incr": 0.3, "chin-prominent-incr": 0.25, "chin-bones-incr": 0.3,
           "l-cheek-bones-incr": 0.4, "r-cheek-bones-incr": 0.4, "l-cheek-volume-decr": 0.45, "r-cheek-volume-decr": 0.45,
           "l-cheek-inner-decr": 0.3, "r-cheek-inner-decr": 0.3, "forehead-temple-decr": 0.3,
-          "eyebrows-trans-down": 0.35, "eyebrows-trans-forward": 0.4, "eyebrows-angle-down": 0.2,
+          "eyebrows-trans-down": 0.45, "eyebrows-trans-forward": 0.55, "eyebrows-angle-down": 0.2,
           "l-eye-height2-decr": 0.25, "r-eye-height2-decr": 0.25, "l-eye-bag-incr": 0.25, "r-eye-bag-incr": 0.25,
           "nose-hump-incr": 0.3, "nose-scale-vert-incr": 0.15, "mouth-upperlip-volume-decr": 0.35, "mouth-lowerlip-volume-decr": 0.25,
-          "mouth-laugh-lines-out": 0.4, "neck-scale-horiz-incr": 0.25}
+          "mouth-laugh-lines-out": 0.4, "neck-scale-horiz-incr": 0.25,
+          # eyes set deeper under a heavier brow, lids lowered into a habitual squint against the sun
+          "l-eye-push1-in": 0.3, "r-eye-push1-in": 0.3, "l-eye-height1-decr": 0.3, "r-eye-height1-decr": 0.3,
+          "l-eye-eyefold-down": 0.35, "r-eye-eyefold-down": 0.35}
 FACES = {
     "drifter": (1.1, {"chin-prominent-incr": 0.45, "l-cheek-volume-decr": 0.6, "r-cheek-volume-decr": 0.6, "nose-hump-incr": 0.4}),
     "townsman": (0.55, {"head-fat-incr": 0.25, "neck-double-incr": 0.25, "nose-volume-incr": 0.3, "mouth-angles-down": 0.2}),
@@ -993,9 +996,11 @@ def export(name, v):
                     sun = float(np.clip((med - 0.12) / 0.35, 0.3, 1.0))
                     fmul, fh = skinage.face_detail(F8, age, sun, eh)
                     tilt = garments.height_to_normal_tilt(resize_to(fh, 1024, 1024), (uvq / 40.0) / 1024)
+                    npx_pre = npx.copy()
                     keep = npx[..., 3].copy(); npx = detail_normal(npx, tilt, 1024); npx[..., 3] = keep
                     print(f"  face: age {age} sun {sun:.2f}, crease depth to {-fh.min() * 1000:.2f} mm")
                     ps1 = post_skin
+                    post_head_base = ps1
                     def post_face(px, fm=fmul, f=ps1):
                         px = f(px)
                         if px.shape[0] != fm.shape[0]:
@@ -1008,6 +1013,11 @@ def export(name, v):
                     def post_skin_ao(px, ao=AO[o.name], f=ps0):
                         return apply_ao(f(px), ao, 0.85, warm=True)
                     post_skin = post_skin_ao
+                    if eye_c is not None:
+                        phb = post_head_base
+                        def post_head_ao(px, ao=AO[o.name], f=phb):
+                            return apply_ao(f(px), ao, 0.85, warm=True)
+                        post_head_base = post_head_ao
                 ta = add_tex(diff, 0, size, False, post_skin)
                 textures.append((1, normal_chain(npx, 1024)))
                 tb = len(textures) - 1
@@ -1018,9 +1028,100 @@ def export(name, v):
                     gone = covered(me, co, rot, cloth_bvh, vi, inv, tl)
                     print(f"  body under clothes: {np.sum(gone & keep_t)} of {np.sum(keep_t)} triangles dropped")
                     keep_t = keep_t & ~gone
+                head_t = None
+                if eye_c is not None:
+                    # ---- the head gets a texture of its own: its uv island stretched over a full map, so the face has
+                    # about four times the texels of its corner of the body atlas, filled with detail made at that size
+                    Lt = inv[tl].reshape(-1, 3)
+                    nloc = len(uniq)
+                    lab = np.arange(nloc)
+                    ts = Lt[tm == mi]
+                    for _ in range(2000):                                  # connected uv islands (label propagation)
+                        mn = np.minimum(np.minimum(lab[ts[:, 0]], lab[ts[:, 1]]), lab[ts[:, 2]])
+                        new = lab.copy()
+                        for c_ in range(3):
+                            np.minimum.at(new, ts[:, c_], mn)
+                        new = new[new]
+                        if np.array_equal(new, lab):
+                            break
+                        lab = new
+                    tip = int(np.argmax(np.where(Wh > 0.5, Pg[:, 2], -1e9)))
+                    isl = lab == lab[tip]
+                    head_t = isl[Lt].all(1) & keep_t
+                    print(f"  head island: {int(isl.sum())} verts, {int(head_t.sum())} tris, {np.mean(isl[Wh > 0.5]) * 100:.0f}% of the head-bone skin")
+                    HR = 2048
+                    pad = 6.0 / 2048
+                    u0, v0 = UV[isl].min(0) - pad
+                    u1, v1 = UV[isl].max(0) + pad
+                    UVh = UV.copy()
+                    UVh[isl, 0] = (UV[isl, 0] - u0) / (u1 - u0)
+                    UVh[isl, 1] = (UV[isl, 1] - v0) / (v1 - v0)
+                    V_uv[-1][isl, 0] = UVh[isl, 0]
+                    V_uv[-1][isl, 1] = 1 - UVh[isl, 1]
+                    def from_atlas(img, res=HR):
+                        h_, w_ = img.shape[:2]
+                        t_ = (np.arange(res) + 0.5) / res
+                        fx_ = (u0 + t_ * (u1 - u0)) * w_ - 0.5
+                        fy_ = (1 - (v1 - t_ * (v1 - v0))) * h_ - 0.5
+                        y0_ = np.clip(np.floor(fy_).astype(int), 0, h_ - 1); y1_ = np.clip(y0_ + 1, 0, h_ - 1); wy = np.clip(fy_ - y0_, 0, 1)
+                        x0_ = np.clip(np.floor(fx_).astype(int), 0, w_ - 1); x1_ = np.clip(x0_ + 1, 0, w_ - 1); wx = np.clip(fx_ - x0_, 0, 1)
+                        a_ = img[y0_] * (1 - wy)[:, None, None] + img[y1_] * wy[:, None, None]
+                        return (a_[:, x0_] * (1 - wx)[None, :, None] + a_[:, x1_] * wx[None, :, None]).astype(np.float32)
+                    ht = Lt[head_t]
+                    tp3 = co[vi[ht]]; tuv = UV[ht]
+                    d3 = sum(np.linalg.norm(tp3[:, a] - tp3[:, b], axis=1).sum() for a, b in ((0, 1), (1, 2), (2, 0)))
+                    d2 = sum(np.linalg.norm(tuv[:, a] - tuv[:, b], axis=1).sum() for a, b in ((0, 1), (1, 2), (2, 0)))
+                    mpu = d3 / max(d2, 1e-9)                              # metres per atlas uv unit, over the head
+                    mu, mv = mpu * (u1 - u0) / HR, mpu * (v1 - v0) / HR
+                    F8h, covh = raster_attrs(UVh, ht, A8, HR)
+                    covh = covh.astype(np.float32)
+                    fmul_h, fh_h = skinage.face_detail(F8h, age, sun, eh)
+                    smul, sh_h, srough = skinage.skin_detail(F8h, covh, age, sun, eh, mu, mv)
+                    base_px = post_head_base(image_pixels(diff))
+                    hpx = from_atlas(resample_pow2(base_px, 2048))
+                    hpx[..., :3] = np.clip(hpx[..., :3] * fmul_h * smul, 0, 1)
+                    hpx[..., 3] = srough
+                    hh = fh_h + sh_h
+                    gr_, gc_ = np.gradient(hh)
+                    nh = from_atlas(npx_pre)
+                    nh[..., :2] = (nh[..., :2] - 0.5) * 0.7 + 0.5          # the atlas pores, upsampled, are soft lumps here
+                    n3 = nh[..., :3] * 2 - 1
+                    n3[..., 0] += -gc_ / mu; n3[..., 1] += gr_ / mv
+                    n3 /= np.maximum(np.linalg.norm(n3, axis=2, keepdims=True), 1e-6)
+                    nh[..., :3] = n3 * 0.5 + 0.5
+                    hmask = facial_hair_mask(Pg, Wh, UVh, ht, from_atlas(alb), HR)
+                    nh[..., 3] = hmask
+                    textures.append((0, albedo_chain(hpx, HR, False))); ta_h = len(textures) - 1
+                    textures.append((1, normal_chain(nh, HR))); tb_h = len(textures) - 1
+                    uvq_h = int(np.clip(round(mpu * math.sqrt((u1 - u0) * (v1 - v0)) * 40), 1, 255))
+                    flags_h = (slot_of(o, kind, v) << 8) | 0x40 | (uvq_h << 24)    # 0x40: roughness in the albedo's alpha
+                    print(f"  head map: {HR}px over {(u1 - u0) * 2048:.0f}x{(v1 - v0) * 2048:.0f} atlas texels, "
+                          f"{mu * 1000:.2f}x{mv * 1000:.2f} mm/texel, rough {srough[covh > 0].min():.2f}..{srough[covh > 0].max():.2f}")
+                    keep_t = keep_t & ~head_t
                 sel = tri[keep_t].reshape(-1)
                 submeshes.append((len(materials) - 1, len(I) and sum(len(x) for x in I), len(sel)))
                 I.append(sel.astype(np.uint32))
+                if head_t is not None:
+                    materials.append((kind, ta_h, tb_h, 0.48, flags_h))
+                    sel = tri[head_t].reshape(-1)
+                    submeshes.append((len(materials) - 1, len(I) and sum(len(x) for x in I), len(sel)))
+                    I.append(sel.astype(np.uint32))
+                    # beard shells: three copies of the bearded skin standing off it, which the shader cuts into strands
+                    # as long as the character's growth allows (stubble reaches the first, a full beard all three)
+                    vx = np.clip((UVh[:, 0] * HR).astype(int), 0, HR - 1); vy = np.clip(((1 - UVh[:, 1]) * HR).astype(int), 0, HR - 1)
+                    vmask = np.where(isl, hmask[vy, vx], 0.0)
+                    bt = head_t & (vmask[Lt] > 0.02).any(1)
+                    gp, gn, gt, guv, gj, gw = obj_arrays
+                    nv_o = len(gp)
+                    for k_ in (1, 2, 3):
+                        V_pos.append(gp + gn * (0.0016 * k_)); V_nrm.append(gn); V_tan.append(gt); V_uv.append(guv); V_j.append(gj); V_w.append(gw)
+                        base_k = vbase + nv_o * (1 + shells_added)
+                        shells_added += 1
+                        materials.append((kind, ta_h, tb_h, 0.6, flags_h | (k_ << 4)))
+                        sk = (tri[bt] - vbase + base_k).reshape(-1)
+                        submeshes.append((len(materials) - 1, len(I) and sum(len(x) for x in I), len(sk)))
+                        I.append(sk.astype(np.uint32))
+                    print(f"  beard shells: 3 x {int(bt.sum())} tris")
                 continue
             coat = slot_of(o, kind, v) == 7
             brows = (ObjectService.get_object_type(o) or "").lower() == "eyebrows"

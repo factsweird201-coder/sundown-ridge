@@ -481,8 +481,8 @@ static void Models(float t, float prevT) {
     case 6: ModelLook(ModelPt(0, -6.0f) + up * 1.4f, ModelPt(0, 0) + up * 1.2f, 50); break;
     case 7: ModelLook(ModelPt(-2.5f, -2.6f) + up * 0.9f, ModelPt(-4.0f, 0) + up * 0.7f, 45); break;
     case 8: ModelLook(ModelPt(-0.6f, 1.6f) + up * 1.75f, ModelPt(0, 0) + up * 1.55f, 38); break;   // back view of rider/coat
-    case 9: ModelLook(ModelPt(0.1f, -0.9f) + up * 1.78f, ModelPt(0, 0) + up * 1.76f, 30); break;   // bare-head portrait
-    case 10: ModelLook(ModelPt(-0.9f, -0.15f) + up * 1.78f, ModelPt(0, 0) + up * 1.76f, 30); break; // profile
+    case 9: ModelLook(ModelPt(0.1f, -0.75f) + up * 1.68f, ModelPt(0, 0) + up * 1.66f, 30); break;   // bare-head portrait
+    case 10: ModelLook(ModelPt(-0.6f, -0.45f) + up * 1.67f, ModelPt(0, 0) + up * 1.64f, 30); break; // profile
     case 11: ModelLook(ModelPt(-40.0f, -4.0f) + up * 1.7f, ModelPt(-20.0f, 12.0f) + up * 3.5f, 55); break; // street: saloon, bank
     case 12: ModelLook(ModelPt(30.0f, -3.0f) + up * 1.7f, ModelPt(36.0f, -14.0f) + up * 3.0f, 55); break; // house + bank across
     case 13: ModelLook(ModelPt(-25.0f, 4.5f) + up * 1.7f, ModelPt(-19.0f, 12.0f) + up * 2.6f, 50); break;  // close: bank wall
