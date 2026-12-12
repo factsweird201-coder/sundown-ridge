@@ -443,6 +443,25 @@ static void Tour(float t, float prevT) {
     if (at(289)) shot("ruthie: the watch");
     if (at(290)) { G.dialogIdx = G.dialog.size(); G.dialogT = 0.001f; }
     if (at(292)) shot("spring thaw card");
+    // wolves keep to their ground: a night pack set on a rider who gallops off breaks off and goes home
+    static Vec3 s_pack, s_runDir;
+    if (at(293)) {
+        G.state = GS_PLAY; G.screen = SCR_NONE; G.cardT = -1; G.dialogT = 0; G.env.timeOfDay = 22.5f; G.pl.health = 100;
+        G.animals.erase(std::remove_if(G.animals.begin(), G.animals.end(), [](const Animal& a) { return a.sp == SP_WOLF; }), G.animals.end());
+        Vec3 p = g_game.RandomLandPoint(Vec3(-900, 0, 300), 0, 200);
+        place(p, 0.3f, true);
+        s_runDir = YawToDir(0.3f);
+        s_pack = p - s_runDir * 30; s_pack.y = g_world.Height(s_pack.x, s_pack.z);
+        G.SpawnHerd(SP_WOLF, s_pack, 3);
+        for (auto& a : G.animals) if (a.sp == SP_WOLF) { a.state = AS_STALK; a.timer = 40; }
+    }
+    if (t > 293.5f && t < 330) { G.pl.health = 100; Vec3 q = G.horse.a.pose.pos + s_runDir * (12.0f * (t - prevT)); q.y = g_world.Height(q.x, q.z); G.horse.a.pose.pos = q; G.pl.pos = q; G.horse.speed = 12; }
+    for (float c : {300.0f, 310.0f, 320.0f, 330.0f, 345.0f})
+        if (at(c)) {
+            float nearest = 1e9f; int hunting = 0, n = 0;
+            for (auto& a : G.animals) if (a.sp == SP_WOLF && a.state != AS_DEAD) { n++; nearest = std::min(nearest, DistanceXZ(a.pose.pos, G.horse.a.pose.pos)); if (a.state == AS_STALK || a.state == AS_CHARGE) hunting++; }
+            LOG("TOUR wolves t=%.0f: %d alive, %d hunting, nearest %.0f m, rider %.0f m from their den", c, n, hunting, nearest, DistanceXZ(G.horse.a.pose.pos, s_pack));
+        }
 }
 
 // Model viewer for testing (--models): poses people and animals in the main street
@@ -808,7 +827,7 @@ static bool RunFrame() {
         }
         if (jumpAt > 5 && prev < 5 && autoT >= 5) { autoT = jumpAt - 1.0f; prev = autoT - 0.01f; }
         Tour(autoT, prev);
-        if (autoT > 294) return false;
+        if (autoT > 346) return false;
     }
     if (s_towns) {
         float prev = autoT;

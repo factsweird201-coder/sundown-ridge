@@ -56,6 +56,9 @@ struct Animal {
     bool antlers = false, skinned = false;
     bool scripted = false;   // posed by a cutscene or the story (no AI)
     int herd = 0;
+    // wolves keep to a home range: they hunt from it, give up a chase that runs too long or too far, and sulk a while after
+    Vec3 home; bool hasHome = false;
+    float chaseT = 0, calmT = 0;
     std::vector<HitSphere> hits;
 };
 

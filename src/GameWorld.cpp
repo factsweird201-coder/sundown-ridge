@@ -266,6 +266,7 @@ void Game::SpawnHerd(Species sp, const Vec3& center, int count) {
     for (int i = 0; i < count; i++) {
         Animal a; a.sp = sp; a.herd = herd;
         a.pose.pos = RandomLandPoint(center, 0, sp == SP_BISON ? 22.0f : 12.0f);
+        a.home = center; a.hasHome = true;
         a.pose.yaw = g_rng.Range(0, TAU);
         a.pose.phase = g_rng.F();
         a.state = AS_GRAZE; a.timer = g_rng.Range(2, 10);
@@ -365,7 +366,7 @@ void Game::UpdateSpawning(float dt) {
         // night wolf packs that hunt the player
         wolfTimer -= 2.5f;
         if (night && wolves < 3 && wolfTimer < 0 && !InTown(p, 150)) {
-            wolfTimer = g_rng.Range(90, 200);
+            wolfTimer = g_rng.Range(180, 360);
             Vec3 wp = RandomLandPoint(p, 140, 220);
             SpawnHerd(SP_WOLF, wp, g_rng.Int(3, 4));
             for (auto& a : animals) if (a.sp == SP_WOLF && DistanceXZ(a.pose.pos, wp) < 30) { a.state = AS_STALK; a.timer = 40; }
@@ -691,9 +692,28 @@ void Game::UpdateAnimals(float dt) {
             if (pspeed > 6) flee *= 1.7f;
             if (dist < flee && a.state != AS_FLEE) { a.state = AS_FLEE; a.timer = g_rng.Range(6, 11); for (auto& o : animals) if (o.herd == a.herd && o.state != AS_DEAD) { o.state = AS_FLEE; o.timer = a.timer; } }
         }
-        if (a.sp == SP_WOLF && state == GS_PLAY && a.state != AS_FLEE) {
-            if (a.state != AS_CHARGE && dist < 26) { a.state = AS_CHARGE; a.timer = 15; g_audio.Play3D(SFX_WOLF_SNARL, a.pose.pos, 0.8f); }
-            else if ((a.state == AS_GRAZE || a.state == AS_WALK) && dist < 90 && env.night > 0.4f) { a.state = AS_STALK; a.timer = 30; }
+        if (a.sp == SP_WOLF && state == GS_PLAY) {
+            if (!a.hasHome) { a.home = a.pose.pos; a.hasHome = true; }
+            a.calmT -= dt;
+            bool hunting = a.state == AS_STALK || a.state == AS_CHARGE;
+            a.chaseT = hunting ? a.chaseT + dt : std::max(0.0f, a.chaseT - dt * 0.5f);
+            // a pack hunts its own ground: the prologue pack round Juniper keeps close, a roaming pack ranges wider
+            bool prologue = a.herd == TAG_PROLOGUE_WOLF;
+            float leash = prologue ? 90.0f : 220.0f;
+            float homeD = DistanceXZ(a.pose.pos, a.home), playerHomeD = DistanceXZ(p, a.home);
+            bool inReach = playerHomeD < leash + 60.0f && !InTown(p, 150);
+            if (hunting && (!inReach || homeD > leash || a.chaseT > (prologue ? 90.0f : 45.0f) || (a.state == AS_CHARGE && dist > 80.0f) || (a.state == AS_STALK && dist > 140.0f))) {
+                // the whole pack breaks off and lopes home, and won't come again for a couple of minutes
+                for (auto& o : animals)
+                    if (o.herd == a.herd && o.sp == SP_WOLF && o.state != AS_DEAD) {
+                        o.state = AS_WALK; o.target = RandomLandPoint(o.hasHome ? o.home : o.pose.pos, 0, 15); o.timer = 30;
+                        o.calmT = 120; o.chaseT = 0;
+                    }
+            } else if (a.state != AS_FLEE && inReach) {
+                bool calm = a.calmT > 0;
+                if (a.state != AS_CHARGE && dist < (calm ? 9.0f : 26.0f)) { a.state = AS_CHARGE; a.timer = 15; g_audio.Play3D(SFX_WOLF_SNARL, a.pose.pos, 0.8f); }
+                else if (!calm && (a.state == AS_GRAZE || a.state == AS_WALK) && dist < 90 && env.night > 0.4f) { a.state = AS_STALK; a.timer = 30; }
+            }
         }
         Vec3 moveTo = a.pose.pos;
         float speedWant = 0;
@@ -704,7 +724,7 @@ void Game::UpdateAnimals(float dt) {
             if (a.timer < 0) { a.state = AS_WALK; a.timer = g_rng.Range(5, 12); a.target = RandomLandPoint(a.pose.pos, 6, 25); }
             break;
         case AS_WALK:
-            moveTo = a.target; speedWant = a.sp == SP_WOLF ? 1.8f : (a.sp == SP_BISON ? 1.0f : 1.3f);
+            moveTo = a.target; speedWant = a.sp == SP_WOLF ? (a.calmT > 90 ? 5.0f : 1.8f) : (a.sp == SP_BISON ? 1.0f : 1.3f);
             if (DistanceXZ(a.pose.pos, a.target) < 1.5f || a.timer < 0) { a.state = AS_GRAZE; a.timer = g_rng.Range(4, 14); }
             break;
         case AS_FLEE: {
