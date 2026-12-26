@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sundown Ridge</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0d0a08; overflow: hidden; font-family: Georgia, 'Palatino Linotype', serif; color: #e9dcc3; }
+  #game { position: fixed; inset: 0; }
+  #canvas { width: 100%; height: 100%; display: block; outline: none; cursor: default; }
+  #overlay { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px;
+    background: radial-gradient(ellipse at 50% 70%, #5a2d14 0%, #2a1509 45%, #0d0a08 100%); transition: opacity .6s; z-index: 2; text-align: center; padding: 24px; }
+  #overlay.hidden { opacity: 0; pointer-events: none; }
+  h1 { margin: 0; font-family: Rockwell, 'Bookman Old Style', Georgia, serif; font-size: clamp(42px, 8vw, 96px); letter-spacing: .06em; color: #f3c27a;
+    text-shadow: 0 3px 0 #6b3412, 0 10px 30px rgba(0,0,0,.6); }
+  .sub { font-size: 18px; opacity: .85; letter-spacing: .12em; text-transform: uppercase; }
+  #bar { width: min(460px, 80vw); height: 10px; border: 1px solid #a8743e; border-radius: 6px; overflow: hidden; background: rgba(0,0,0,.4); }
+  #fill { height: 100%; width: 0; background: linear-gradient(90deg, #b5651d, #f3c27a); transition: width .2s; }
+  #status { font-size: 16px; min-height: 1.4em; opacity: .9; }
+  #err { display: none; max-width: 640px; font-size: 17px; line-height: 1.5; background: rgba(0,0,0,.45); border: 1px solid #8a4b23; border-radius: 10px; padding: 18px 22px; }
+  .keys { font-size: 14px; opacity: .7; line-height: 1.7; max-width: 640px; }
+  a { color: #f3c27a; }
+  #gpuerr { display: none; position: fixed; left: 12px; right: 12px; bottom: 12px; z-index: 3; padding: 8px 12px; border-radius: 8px; font-size: 13px;
+    background: rgba(40,8,4,.85); border: 1px solid #a04a2a; color: #f0d8c0; font-family: Menlo, monospace; word-break: break-word; }
+  #hint { display: none; position: fixed; left: 50%; top: 22%; transform: translateX(-50%); padding: 8px 16px; border-radius: 8px; z-index: 1;
+    background: rgba(20,12,6,.72); border: 1px solid #8a5a2b; font-size: 16px; pointer-events: none; letter-spacing: .04em; }
+</style>
+</head>
+<body>
+<div id="game"><canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas></div>
+<div id="hint">Click to look around</div>
+<div id="gpuerr"></div>
+<div id="overlay">
+  <h1>SUNDOWN RIDGE</h1>
+  <div class="sub">An open-world western</div>
+  <div id="bar"><div id="fill"></div></div>
+  <div id="status">Loading…</div>
+  <div id="err"></div>
+  <div class="keys">WASD move · Mouse look · Shift run · E interact / mount · G greet · X antagonize · Q aim (tap to lock) · Click shoot · Z rob · B brush horse · M map · Esc pause<br>
+    Click the game to capture the mouse. Works best in Chrome or Edge on a laptop with a recent graphics driver.</div>
+</div>
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const status = t => { $('status').textContent = t; };
+  function fail(html) {
+    $('err').innerHTML = html; $('err').style.display = 'block'; $('bar').style.display = 'none'; status('');
+    $('overlay').classList.remove('hidden');
+  }
+  if (!navigator.gpu) {
+    fail('<b>Your browser can\'t run this game yet.</b><br>Sundown Ridge needs <b>WebGPU</b>. Open this page in the latest ' +
+      '<b>Google Chrome</b> or <b>Microsoft Edge</b> (Windows, Mac or ChromeOS), or <b>Safari 26</b> on a Mac.');
+    return;
+  }
+  // ---- assets: fetched in parallel with the engine, gunzipped in the browser
+  let total = 0, got = 0, wasmDone = false;
+  const show = () => { $('fill').style.width = (total ? Math.min(100, 100 * got / total) : 0).toFixed(1) + '%'; };
+  // textures arrive as WebP images per mip level (tools/web/pack_data.py); rebuild the raw files the engine reads
+  let cv = null, cx = null;
+  async function decodeImage(bytes, w, h) {
+    const bmp = await createImageBitmap(new Blob([bytes], { type: 'image/webp' }), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+    if (!cv || cv.width < w || cv.height < h) {
+      const W = Math.max(w, cv ? cv.width : 0), H = Math.max(h, cv ? cv.height : 0);
+      cv = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(W, H) : Object.assign(document.createElement('canvas'), { width: W, height: H });
+      cx = cv.getContext('2d', { willReadFrequently: true });
+    }
+    cx.clearRect(0, 0, w, h);
+    cx.drawImage(bmp, 0, 0);
+    if (bmp.close) bmp.close();
+    return cx.getImageData(0, 0, w, h).data;
+  }
+  async function gunzip(bytes) {
+    return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+  }
+  async function unpack(buf) {
+    const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    if (dv.getUint32(0, true) !== 0x4b505253) throw new Error('bad texture pack');   // "SRPK"
+    const out = new Uint8Array(dv.getUint32(8, true)), nseg = dv.getUint32(12, true);
+    let p = 16, o = 0;
+    for (let s = 0; s < nseg; s++) {
+      const type = buf[p++];
+      if (type === 1) {
+        const len = dv.getUint32(p, true); p += 4;
+        const z = await gunzip(buf.subarray(p, p + len)); p += len;
+        out.set(z, o); o += z.length;
+      } else {
+        const w = dv.getUint16(p, true), h = dv.getUint16(p + 2, true), ng = buf[p + 4]; p += 5;
+        const n = w * h;
+        for (let g = 0; g < ng; g++) {
+          const kind = buf[p++];
+          if (kind === 2) { const c = buf[p], v = buf[p + 1]; p += 2; for (let i = 0, j = o + c; i < n; i++, j += 4) out[j] = v; continue; }
+          const c = kind === 1 ? buf[p++] : 0;
+          const len = dv.getUint32(p, true); p += 4;
+          const px = await decodeImage(buf.subarray(p, p + len), w, h); p += len;
+          if (kind === 0) for (let i = 0, j = o; i < n * 4; i += 4, j += 4) { out[j] = px[i]; out[j + 1] = px[i + 1]; out[j + 2] = px[i + 2]; }
+          else for (let i = 0, j = o + c; i < n * 4; i += 4, j += 4) out[j] = px[i];
+        }
+        o += n * 4;
+      }
+    }
+    if (o !== out.length) throw new Error('texture pack size mismatch');
+    return out;
+  }
+  // machines that report under 8 GB (or ?lowtex) get the world textures one mip down: half the size, a quarter the memory
+  const lowTex = /[?&]lowtex\b/.test(location.search) || (navigator.deviceMemory !== undefined && navigator.deviceMemory < 8);
+  function dropTopMip(tex) {
+    const dv = new DataView(tex.buffer, tex.byteOffset, tex.byteLength);
+    const layers = dv.getUint32(8, true), size = dv.getUint32(12, true), mips = dv.getUint32(16, true);
+    if (mips < 2 || size <= 256) return tex;
+    let per = 0; for (let m = 0; m < mips; m++) per += Math.max(1, size >> m) ** 2 * 4;
+    const top = size * size * 4, out = new Uint8Array(20 + 2 * layers * (per - top));
+    out.set(tex.subarray(0, 20));
+    const ov = new DataView(out.buffer);
+    ov.setUint32(12, size >> 1, true); ov.setUint32(16, mips - 1, true);
+    for (let i = 0; i < 2 * layers; i++) out.set(tex.subarray(20 + i * per + top, 20 + (i + 1) * per), 20 + i * (per - top));
+    return out;
+  }
+  // one file, picked up where it stopped: a slow line that drops or goes quiet does not start the download over. A file only
+  // counts as stuck when nothing at all has arrived for 40 s, or nothing for this file for 2 minutes
+  let lastByte = performance.now();
+  async function fetchPk(name, size) {
+    const url = 'data/' + name.replace(/\//g, '_') + '.pk?s=' + size;
+    let parts = [], n = 0, counted = 0, etag = null, whole = false, fails = 0;
+    const count = () => { const c = Math.min(n, size); got += c - counted; counted = c; show(); };
+    for (;;) {
+      const from = n, stop = new AbortController();
+      let mine = performance.now();
+      const quiet = setInterval(() => { const t = performance.now(); if (t - mine > 120000 || (t - mine > 40000 && t - lastByte > 40000)) stop.abort(new Error('the connection went quiet')); }, 2000);
+      try {
+        const h = from ? { Range: 'bytes=' + from + '-' } : {};
+        if (from && etag) h['If-Range'] = etag;
+        const r = await fetch(url, { headers: h, signal: stop.signal });
+        if (r.status === 404) { fails = 99; throw new Error('missing ' + name); }
+        if (!r.ok) throw new Error('server error ' + r.status);
+        if (from && !(r.status === 206 && (r.headers.get('content-range') || '').startsWith('bytes ' + from + '-'))) { parts = []; n = 0; count(); }   // (it sent the whole file again)
+        whole = !!r.headers.get('content-encoding');   // compressed on the way: byte offsets mean nothing, so a drop starts this file over
+        const e = r.headers.get('etag'); etag = e && !e.startsWith('W/') ? e : null;
+        for (const reader = r.body.getReader(); ;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          mine = lastByte = performance.now();
+          parts.push(value); n += value.byteLength; count();
+        }
+        break;
+      } catch (e) {
+        if (n > from) fails = 0;   // it is getting somewhere
+        if (whole) { parts = []; n = 0; count(); }
+        if (++fails > 12) throw e;
+        await new Promise(r => setTimeout(r, Math.min(15000, 500 * 2 ** fails)));
+      } finally { clearInterval(quiet); }
+    }
+    let blob = new Blob(parts);
+    const head = new Uint8Array(await blob.slice(0, 2).arrayBuffer());
+    // some hosts gzip the transfer themselves and leave it compressed: unwrap that first
+    if (head[0] === 0x1f && head[1] === 0x8b) blob = await new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).blob();
+    return [name, new Uint8Array(await blob.arrayBuffer())];
+  }
+  const assets = fetch('data/files.txt?v=a116660c85').then(r => r.text()).then(t => {
+    const list = t.trim().split('\n').map(l => l.trim().split(' ')).filter(x => x.length === 2);
+    for (const [, s] of list) total += +s;
+    status('Riding into town… (downloading ' + Math.round(total / 1e6) + ' MB)');
+    // three at a time, the biggest first: a dozen at once starve each other on a slow line
+    const out = new Array(list.length), order = list.map((_, i) => i).sort((a, b) => list[b][1] - list[a][1]);
+    const worker = async () => { while (order.length) { const i = order.shift(); out[i] = await fetchPk(list[i][0], +list[i][1]); } };
+    return Promise.all([worker(), worker(), worker()]).then(() => out);
+  }).then(async packs => {
+    status('Unpacking textures…');
+    const t0 = performance.now();
+    const files = [];
+    for (let i = 0; i < packs.length; i++) { let f = await unpack(packs[i][1]); if (lowTex && packs[i][0].endsWith('.tex')) f = dropTopMip(f); files.push([packs[i][0], f]); packs[i] = null; }   // one at a time keeps memory down
+    console.log('textures unpacked in ' + Math.round(performance.now() - t0) + ' ms');
+    return files;
+  });
+
+  window.Module = {
+    // every build gets its own URLs (build_web.sh stamps a116660c85), so a cached old engine never meets new data
+    locateFile: p => p + '?v=a116660c85',
+    canvas: $('canvas'),
+    preRun: [function () {
+      Module.addRunDependency('assets');
+      assets.then(files => {
+        for (const [name, data] of files) {
+          const path = '/data/' + name;
+          const parts = path.split('/').slice(1, -1);
+          let dir = '';
+          for (const p of parts) { dir += '/' + p; try { FS.mkdir(dir); } catch (e) {} }
+          FS.writeFile(path, data, { canOwn: true });
+        }
+        status('Building the frontier…');
+        Module.removeRunDependency('assets');
+      }).catch(e => fail('<b>Couldn\'t download the game files.</b><br>' + e.message + '<br>Check your connection and reload the page.'));
+    }],
+    print: t => console.log(t),
+    printErr: t => console.warn(t),
+    onReady: function () {
+      $('overlay').classList.add('hidden');
+      // free the unpacked copies; the game has already loaded them
+      try { for (const f of FS.readdir('/data/chars')) if (f.endsWith('.chr')) FS.unlink('/data/chars/' + f); FS.unlink('/data/buildings.tex'); } catch (e) {}
+      $('canvas').focus();
+      // the engine is running: if the browser draws nothing for 20 s with the tab in view, say so instead of showing black;
+      // the first frames can take a while on a busy machine, so the message goes away again as soon as the game draws
+      let seen = SRG.submitted || 0, still = 0, told = false, last = performance.now();
+      const watch = setInterval(() => {
+        const now = performance.now(), dt = Math.min(1000, now - last), f = SRG.submitted || 0; last = now;
+        if (f > seen) {
+          still = 0; seen = f;
+          if (told) { told = false; $('err').style.display = 'none'; $('overlay').classList.add('hidden'); $('canvas').focus(); }
+          return;
+        }
+        if (document.visibilityState !== 'visible' || told) return;
+        still += dt;
+        if (still < 20000) return;
+        told = true;
+        fail('<b>The game is running, but your browser isn\'t drawing it.</b><br>Give it a moment, or try reloading the page. ' +
+          'If it stays black, close other tabs that are running games, or open the game in Chrome or Edge.');
+      }, 500);
+      Module.stopWatch = () => clearInterval(watch);
+    },
+    onGpuError: function (msg) {
+      const e = $('gpuerr'); e.textContent = 'Graphics error: ' + msg; e.style.display = 'block';
+      setTimeout(() => { e.style.display = 'none'; }, 30000);
+    },
+    onFatal: function (msg) {
+      if (Module.stopWatch) Module.stopWatch();
+      const m = String(msg);
+      if (/outofmemory/.test(m))
+        fail('<b>Your graphics card ran out of memory.</b><br>Close other tabs or windows that are running Sundown Ridge or other games, then reload this page.');
+      else if (/nogpu|noadapter/.test(m))
+        fail('<b>No compatible graphics adapter was found.</b><br>WebGPU is available in this browser but your GPU or driver isn\'t supported. ' +
+          'Try updating your graphics driver, or use Chrome / Edge with hardware acceleration turned on (Settings → System).');
+      else fail('<b>Something went wrong.</b><br>' + m.replace(/</g, '&lt;') + '<br><br>Reload the page to try again.');
+    },
+  };
+  status('Loading the engine…');
+})();
+</script>
+<script>
+  // Visitor counter (GoatCounter: no cookies, nothing about who you are; it notes the country and the browser). Put the site code from
+  // <code>.goatcounter.com here; empty means off. Counts only the published game, never tests. Open the game once with ?nocount to leave
+  // this browser out for good.
+  (() => {
+    const CODE = 'sundownridge';
+    const q = location.search;
+    try { if (/[?&]nocount\b/.test(q)) localStorage.setItem('sundown-ridge:nocount', '1'); } catch (e) {}
+    let off = !/^[a-z0-9-]+$/.test(CODE) || !/(\.github\.io|\.itch\.zone|\.itch\.io)$/.test(location.hostname)
+      || /[?&](tour|bench|models|towns|prof|cutlog|nocount)\b/.test(q) || navigator.webdriver || /Headless/.test(navigator.userAgent);
+    try { off = off || localStorage.getItem('sundown-ridge:nocount') === '1'; } catch (e) {}
+    const send = (path, event) => {
+      if (off) return;
+      const u = new URLSearchParams({ p: path, t: 'Sundown Ridge', rnd: Math.random().toString(36).slice(2, 8) });
+      if (event) u.set('e', 'true'); else u.set('r', document.referrer);
+      new Image().src = 'https://' + CODE + '.goatcounter.com/count?' + u;
+    };
+    const done = {};
+    window.srCount = name => { if (!done[name]) { done[name] = 1; send(name, true); } };   // once a visit
+    send('/game', false);
+  })();
+</script>
+<script src="shaders.js?v=a116660c85"></script>
+<script src="sundown.js?v=a116660c85" async></script>
+</body>
+</html>

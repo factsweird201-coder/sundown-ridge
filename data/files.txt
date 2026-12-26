@@ -1,0 +1,12 @@
+buildings.tex 60161477
+chars/bear.chr 1602492
+chars/deer.chr 1168202
+chars/drifter.chr 9103227
+chars/elder.chr 8916769
+chars/elk.chr 1540661
+chars/horse.chr 6322262
+chars/outlaw.chr 8047490
+chars/rancher.chr 6701322
+chars/townsman.chr 7868943
+chars/woman.chr 6422478
+trees/pine.trm 5008010
